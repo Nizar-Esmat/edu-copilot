@@ -41,6 +41,7 @@ htmlcov/
 
 # Exported documents
 *.pdf
+!data/corpus/scanned_pdfs/*.pdf
 *.docx
 exports/
 

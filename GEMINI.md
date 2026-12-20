@@ -40,3 +40,14 @@ src/infrastructure/  ──▶  src/application/  ──▶  src/domain/
 - Do not push directly to `main`; work on feature branches and open PRs.
 - **Never run `git push`** — always leave pushing to the maintainer.
 - Record significant AI-assisted design or implementation decisions in `docs/AI-USAGE-LOG.md`.
+
+## Project Domain & Assigned Variant
+
+- **System:** Domain Copilot — Agentic RAG Platform (ITI Technical Instructor Assessment)
+- **Domain Pack (`D3` — Education Curriculum & Assessment Design):**
+  - Workflow: `Target role -> competency gaps -> module outline -> assessment items + answer key`
+  - Required Agents (+ Orchestrator): `Standards Mapper`, `Curriculum Designer`, `Item Generator` (with automated item validation pass)
+  - Human Approval Gate: Lead Instructor must explicitly approve (`approve` / `reject` / `edit-and-approve`) before any export/write action runs.
+- **Mandatory Twist (`T6` — Document In / Out):**
+  - Document In: OCR of scanned PDFs with per-page confidence scores and low-confidence flagging.
+  - Document Out: Professionally formatted DOCX and PDF exports with tables, answer keys, and traceable chunk citations.
