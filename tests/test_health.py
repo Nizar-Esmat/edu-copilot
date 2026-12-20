@@ -1,7 +1,6 @@
 """Smoke tests for API probes and domain models."""
 
 from fastapi.testclient import TestClient
-
 from src.domain.models import AgentRun, ApprovalRequest, Chunk, Citation, Document
 from src.infrastructure.api.main import create_app
 
