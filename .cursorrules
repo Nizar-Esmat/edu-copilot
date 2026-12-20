@@ -1,0 +1,28 @@
+# .cursorrules — edu-copilot Clean Architecture Rules
+
+Follow Clean Architecture strictly (see docs/adr/001-clean-architecture-and-fastapi.md):
+
+1. Dependency direction is strictly inward:
+   src/infrastructure/ -> src/application/ -> src/domain/
+
+2. src/domain/ MUST stay pure Python (stdlib only):
+   - No imports from src/application/ or src/infrastructure/.
+   - No FastAPI, Pydantic, database drivers, or third-party vendor SDKs.
+   - Define entities in models.py, exceptions in errors.py, and Protocol ports in ports.py.
+
+3. src/application/ contains use cases and orchestration:
+   - May import from src/domain/ only.
+   - Never import concrete adapters from src/infrastructure/.
+   - Depend on domain port protocols via constructor/parameter injection.
+
+4. src/infrastructure/ contains adapters and delivery layers:
+   - HTTP API lives under src/infrastructure/api/ (FastAPI).
+   - Translate low-level/vendor errors into domain errors from src/domain/errors.py.
+   - Wire concrete implementations in composition roots (e.g., create_app()).
+
+5. Quality & Security:
+   - Python >=3.11 with strict typing (`mypy src`).
+   - Lint with `ruff check .` (line length 100).
+   - Tests in `tests/` (`pytest`).
+   - Never commit `.env`, real credentials, `pgdata/`, or `*.pdf` / `*.docx` exports.
+   - Use Conventional Commits and log notable AI-assisted work in `docs/AI-USAGE-LOG.md`.
