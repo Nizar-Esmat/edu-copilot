@@ -6,8 +6,9 @@ export libraries while preserving strict static typing.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from pathlib import Path
-from typing import Any, Protocol, Sequence, runtime_checkable
+from typing import Any, Protocol, runtime_checkable
 from uuid import UUID
 
 from src.domain.models import Chunk, Citation, ExportFormat

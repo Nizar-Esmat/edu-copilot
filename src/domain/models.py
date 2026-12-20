@@ -7,17 +7,17 @@ dependencies so they can be shared cleanly across all architectural layers.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
-from enum import Enum
+from datetime import UTC, datetime
+from enum import StrEnum
 from typing import Any
 from uuid import UUID, uuid4
 
 
 def _utc_now() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
-class DocumentStatus(str, Enum):
+class DocumentStatus(StrEnum):
     """Lifecycle state of an ingested source document."""
 
     PENDING = "pending"
@@ -26,7 +26,7 @@ class DocumentStatus(str, Enum):
     FAILED = "failed"
 
 
-class AgentRunStatus(str, Enum):
+class AgentRunStatus(StrEnum):
     """Execution state of an agent run."""
 
     PENDING = "pending"
@@ -37,7 +37,7 @@ class AgentRunStatus(str, Enum):
     CANCELLED = "cancelled"
 
 
-class ApprovalStatus(str, Enum):
+class ApprovalStatus(StrEnum):
     """Decision state for a human-in-the-loop approval request."""
 
     PENDING = "pending"
@@ -45,7 +45,7 @@ class ApprovalStatus(str, Enum):
     REJECTED = "rejected"
 
 
-class ExportFormat(str, Enum):
+class ExportFormat(StrEnum):
     """Supported output formats for document exports."""
 
     PDF = "pdf"
