@@ -96,6 +96,25 @@ class Citation:
     label: str | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class RetrievedChunk:
+    """A chunk returned by hybrid (dense + lexical RRF) retrieval with provenance scores."""
+
+    chunk_id: UUID
+    document_id: UUID
+    source_path: str
+    section_title: str | None
+    page_number: int | None
+    ocr_confidence: float | None
+    content: str
+    dense_score: float
+    keyword_score: float
+    rrf_score: float
+    course_code: str | None = None
+    doc_version: str | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+
 @dataclass(slots=True)
 class AgentRun:
     """Tracks a single execution of the educational copilot agent."""
