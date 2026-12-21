@@ -4,12 +4,47 @@ from __future__ import annotations
 
 import os
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field
+
+from src.application.ingestion import IngestionPipeline
+from src.infrastructure.cli.ingest import build_default_ingestion_pipeline
 
 ReadinessCheck = Callable[[], tuple[bool, str]]
+IngestionPipelineFactory = Callable[[], IngestionPipeline]
+
+
+class IngestRequest(BaseModel):
+    """Request payload for triggering corpus ingestion."""
+
+    path: str = Field(default="data/corpus", min_length=1)
+    force: bool = False
+
+
+class IngestDocumentResponse(BaseModel):
+    """Per-document outcome returned by ``POST /api/v1/ingest``."""
+
+    source_path: str
+    status: str
+    document_id: str | None = None
+    chunk_count: int = 0
+    ocr_avg_confidence: float | None = None
+    content_hash: str | None = None
+    error_message: str | None = None
+
+
+class IngestResponse(BaseModel):
+    """Summary and per-document statuses returned by ``POST /api/v1/ingest``."""
+
+    indexed: int
+    skipped: int
+    needs_review: int
+    failed: int
+    results: list[IngestDocumentResponse]
 
 
 def _normalize_postgres_dsn(dsn: str) -> str:
@@ -46,6 +81,7 @@ def check_database_ready() -> tuple[bool, str]:
 def create_app(
     *,
     db_readiness_check: ReadinessCheck = check_database_ready,
+    ingestion_pipeline_factory: IngestionPipelineFactory = build_default_ingestion_pipeline,
 ) -> FastAPI:
     """Construct and configure the FastAPI application."""
     application = FastAPI(
@@ -69,6 +105,37 @@ def create_app(
         }
         status_code = 200 if db_ok else 503
         return JSONResponse(status_code=status_code, content=payload)
+
+    @application.post("/api/v1/ingest", response_model=IngestResponse, tags=["ingestion"])
+    async def ingest_corpus(request: IngestRequest) -> IngestResponse:
+        """Trigger idempotent staged ingestion for a corpus directory or file."""
+        target = Path(request.path)
+        if not target.exists():
+            raise HTTPException(
+                status_code=404,
+                detail=f"Ingestion path does not exist: {request.path}",
+            )
+
+        pipeline = ingestion_pipeline_factory()
+        report = await pipeline.ingest_path(target, force=request.force)
+        return IngestResponse(
+            indexed=report.indexed_count,
+            skipped=report.skipped_count,
+            needs_review=report.needs_review_count,
+            failed=report.failed_count,
+            results=[
+                IngestDocumentResponse(
+                    source_path=item.source_path,
+                    status=item.status,
+                    document_id=str(item.document_id) if item.document_id is not None else None,
+                    chunk_count=item.chunk_count,
+                    ocr_avg_confidence=item.ocr_avg_confidence,
+                    content_hash=item.content_hash,
+                    error_message=item.error_message,
+                )
+                for item in report.results
+            ],
+        )
 
     return application
 
