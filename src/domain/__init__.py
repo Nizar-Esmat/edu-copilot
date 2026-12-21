@@ -18,6 +18,7 @@ from src.domain.models import (
     Document,
     DocumentStatus,
     ExportFormat,
+    RetrievedChunk,
 )
 from src.domain.ports import (
     DocumentExporter,
@@ -46,6 +47,7 @@ __all__ = [
     "ExternalProviderError",
     "LLMProvider",
     "OCRProcessor",
+    "RetrievedChunk",
     "ValidationError",
     "VectorStore",
 ]

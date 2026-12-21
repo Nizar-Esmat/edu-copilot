@@ -12,10 +12,23 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from src.application.ingestion import IngestionPipeline
+from src.application.rag_qa import GroundedQAService
 from src.infrastructure.cli.ingest import build_default_ingestion_pipeline
+from src.infrastructure.llm import create_embedding_provider, create_llm_provider
+from src.infrastructure.persistence import HybridVectorStore, create_session_factory
 
 ReadinessCheck = Callable[[], tuple[bool, str]]
 IngestionPipelineFactory = Callable[[], IngestionPipeline]
+GroundedQAServiceFactory = Callable[[], GroundedQAService]
+
+
+def build_default_qa_service() -> GroundedQAService:
+    """Wire the default grounded QA service using environment configuration."""
+    return GroundedQAService(
+        search_store=HybridVectorStore(create_session_factory()),
+        embedder=create_embedding_provider(),
+        llm=create_llm_provider(),
+    )
 
 
 class IngestRequest(BaseModel):
@@ -45,6 +58,37 @@ class IngestResponse(BaseModel):
     needs_review: int
     failed: int
     results: list[IngestDocumentResponse]
+
+
+class AskRequest(BaseModel):
+    """Request payload for grounded corpus question answering."""
+
+    question: str = Field(..., min_length=1)
+    top_k: int = Field(default=5, ge=1, le=20)
+    course_code: str | None = None
+    doc_version: str | None = None
+    min_ocr_confidence: float | None = Field(default=None, ge=0.0, le=1.0)
+
+
+class CitationResponse(BaseModel):
+    """Validated source citation returned by ``POST /api/v1/ask``."""
+
+    chunk_id: str
+    source_path: str
+    section_title: str | None = None
+    page_number: int | None = None
+    quote_snippet: str
+    ocr_confidence: float | None = None
+
+
+class AskResponse(BaseModel):
+    """Grounded answer or explicit refusal returned by ``POST /api/v1/ask``."""
+
+    answer: str
+    refused: bool
+    citations: list[CitationResponse]
+    retrieved_chunk_count: int
+    top_score: float | None = None
 
 
 def _normalize_postgres_dsn(dsn: str) -> str:
@@ -82,6 +126,7 @@ def create_app(
     *,
     db_readiness_check: ReadinessCheck = check_database_ready,
     ingestion_pipeline_factory: IngestionPipelineFactory = build_default_ingestion_pipeline,
+    qa_service_factory: GroundedQAServiceFactory = build_default_qa_service,
 ) -> FastAPI:
     """Construct and configure the FastAPI application."""
     application = FastAPI(
@@ -135,6 +180,35 @@ def create_app(
                 )
                 for item in report.results
             ],
+        )
+
+    @application.post("/api/v1/ask", response_model=AskResponse, tags=["rag"])
+    async def ask_question(request: AskRequest) -> AskResponse:
+        """Answer a question strictly from retrieved corpus evidence or refuse explicitly."""
+        qa_service = qa_service_factory()
+        result = await qa_service.ask(
+            request.question,
+            top_k=request.top_k,
+            course_code=request.course_code,
+            doc_version=request.doc_version,
+            min_ocr_confidence=request.min_ocr_confidence,
+        )
+        return AskResponse(
+            answer=result.answer,
+            refused=result.refused,
+            citations=[
+                CitationResponse(
+                    chunk_id=str(citation.chunk_id),
+                    source_path=citation.source_path,
+                    section_title=citation.section_title,
+                    page_number=citation.page_number,
+                    quote_snippet=citation.quote_snippet,
+                    ocr_confidence=citation.ocr_confidence,
+                )
+                for citation in result.citations
+            ],
+            retrieved_chunk_count=result.retrieved_chunk_count,
+            top_score=result.top_score,
         )
 
     return application
