@@ -11,8 +11,21 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
+from src.application.agents import (
+    CurriculumDesignerAgent,
+    ItemGeneratorAgent,
+    StandardsMapperAgent,
+)
+from src.application.approval_gate import ApprovalGateUseCase
 from src.application.ingestion import IngestionPipeline
+from src.application.orchestrator import (
+    D3WorkflowOrchestrator,
+    InMemoryWorkflowStore,
+    WorkflowStore,
+)
 from src.application.rag_qa import GroundedQAService
+from src.application.tool_registry import ToolRegistry
+from src.infrastructure.api.routes.workflows import build_workflows_router
 from src.infrastructure.cli.ingest import build_default_ingestion_pipeline
 from src.infrastructure.llm import create_embedding_provider, create_llm_provider
 from src.infrastructure.persistence import HybridVectorStore, create_session_factory
@@ -20,6 +33,8 @@ from src.infrastructure.persistence import HybridVectorStore, create_session_fac
 ReadinessCheck = Callable[[], tuple[bool, str]]
 IngestionPipelineFactory = Callable[[], IngestionPipeline]
 GroundedQAServiceFactory = Callable[[], GroundedQAService]
+WorkflowOrchestratorFactory = Callable[[], D3WorkflowOrchestrator]
+ApprovalGateFactory = Callable[[], ApprovalGateUseCase]
 
 
 def build_default_qa_service() -> GroundedQAService:
@@ -28,6 +43,43 @@ def build_default_qa_service() -> GroundedQAService:
         search_store=HybridVectorStore(create_session_factory()),
         embedder=create_embedding_provider(),
         llm=create_llm_provider(),
+    )
+
+
+def build_default_workflow_orchestrator(
+    store: WorkflowStore,
+) -> D3WorkflowOrchestrator:
+    """Wire the default D3 workflow orchestrator using environment configuration."""
+    llm = create_llm_provider()
+    embedder = create_embedding_provider()
+    vector_store = HybridVectorStore(create_session_factory())
+    registry = ToolRegistry(approval_lookup=store.get_approval)
+    qa_fallback = GroundedQAService(
+        search_store=vector_store,
+        embedder=embedder,
+        llm=llm,
+    )
+    return D3WorkflowOrchestrator(
+        standards_mapper=StandardsMapperAgent(
+            llm_provider=llm,
+            embedding_provider=embedder,
+            vector_store=vector_store,
+            tool_registry=registry,
+        ),
+        curriculum_designer=CurriculumDesignerAgent(
+            llm_provider=llm,
+            embedding_provider=embedder,
+            vector_store=vector_store,
+            tool_registry=registry,
+        ),
+        item_generator=ItemGeneratorAgent(
+            llm_provider=llm,
+            embedding_provider=embedder,
+            vector_store=vector_store,
+            tool_registry=registry,
+        ),
+        store=store,
+        qa_fallback=qa_fallback,
     )
 
 
@@ -127,12 +179,30 @@ def create_app(
     db_readiness_check: ReadinessCheck = check_database_ready,
     ingestion_pipeline_factory: IngestionPipelineFactory = build_default_ingestion_pipeline,
     qa_service_factory: GroundedQAServiceFactory = build_default_qa_service,
+    workflow_store: WorkflowStore | None = None,
+    orchestrator_factory: WorkflowOrchestratorFactory | None = None,
+    approval_gate_factory: ApprovalGateFactory | None = None,
 ) -> FastAPI:
     """Construct and configure the FastAPI application."""
     application = FastAPI(
         title="edu-copilot API",
         version="0.1.0",
         description="AI-powered educational copilot service.",
+    )
+    resolved_store: WorkflowStore = workflow_store or InMemoryWorkflowStore()
+    resolved_orchestrator_factory: WorkflowOrchestratorFactory = (
+        orchestrator_factory
+        or (lambda: build_default_workflow_orchestrator(resolved_store))
+    )
+    resolved_gate_factory: ApprovalGateFactory = approval_gate_factory or (
+        lambda: ApprovalGateUseCase(resolved_store)
+    )
+    application.include_router(
+        build_workflows_router(
+            store=resolved_store,
+            orchestrator_factory=resolved_orchestrator_factory,
+            approval_gate_factory=resolved_gate_factory,
+        )
     )
 
     @application.get("/health", tags=["probes"])
