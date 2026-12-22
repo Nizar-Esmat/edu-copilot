@@ -10,8 +10,9 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends tesseract-ocr \
     && rm -rf /var/lib/apt/lists/*
 
-COPY pyproject.toml README.md LICENSE ./
+COPY pyproject.toml README.md LICENSE alembic.ini ./
 COPY src ./src
+COPY alembic ./alembic
 
 RUN pip install --upgrade pip && pip install . \
     && useradd --create-home --shell /bin/bash appuser \
