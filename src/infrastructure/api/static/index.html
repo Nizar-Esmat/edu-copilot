@@ -1,0 +1,348 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>edu-copilot — D3 Curriculum &amp; Assessment Platform</title>
+  <style>
+    :root { --bg:#0f172a; --card:#1e293b; --muted:#94a3b8; --text:#f1f5f9; --accent:#38bdf8; --ok:#22c55e; --warn:#f59e0b; --err:#ef4444; --border:#334155; }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body { margin:0; background:var(--bg); color:var(--text); padding:20px; }
+    header { display:flex; justify-content:space-between; align-items:center; margin-bottom:20px; border-bottom:1px solid var(--border); padding-bottom:12px; }
+    h1 { margin:0; font-size:1.3rem; color:var(--accent); }
+    h2 { margin:0 0 10px 0; font-size:1rem; }
+    .grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(360px, 1fr)); gap:16px; }
+    .card { background:var(--card); border:1px solid var(--border); border-radius:8px; padding:16px; }
+    label { display:block; font-size:0.8rem; color:var(--muted); margin:6px 0 2px; }
+    input, select, textarea { width:100%; background:#0b1220; color:var(--text); border:1px solid var(--border); border-radius:6px; padding:8px; font-size:0.85rem; }
+    textarea { min-height:70px; font-family:monospace; }
+    button { background:var(--accent); color:#0b1220; border:none; border-radius:6px; padding:7px 12px; font-weight:600; cursor:pointer; margin:8px 6px 0 0; font-size:0.82rem; }
+    button.secondary { background:#334155; color:var(--text); }
+    button.danger { background:var(--err); color:#fff; }
+    button.success { background:var(--ok); color:#052e16; }
+    .badge { font-size:0.78rem; padding:3px 8px; border-radius:99px; background:#334155; }
+    .out { background:#0b1220; border:1px solid var(--border); border-radius:6px; padding:10px; margin-top:10px; font-size:0.8rem; max-height:220px; overflow:auto; white-space:pre-wrap; font-family:monospace; }
+    .cite { background:#0b1220; border-left:3px solid var(--accent); padding:6px 8px; margin-top:6px; font-size:0.78rem; cursor:pointer; }
+    .row { display:flex; gap:8px; }
+    .row > div { flex:1; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>edu-copilot &mdash; D3 Curriculum &amp; Assessment Copilot</h1>
+    <div>
+      <span id="authBadge" class="badge">Not signed in</span>
+      <button class="secondary" onclick="logout()">Logout</button>
+    </div>
+  </header>
+
+  <div class="grid">
+    <!-- Auth / Role Switch -->
+    <section class="card">
+      <h2>1. Login &amp; Role Switch (FR-8)</h2>
+      <label>Email</label>
+      <input id="loginEmail" placeholder="instructor@nilevalley.edu or viewer@nilevalley.edu" value="instructor@nilevalley.edu" />
+      <label>Password</label>
+      <input id="loginPass" type="password" placeholder="Enter account password" />
+      <div>
+        <button onclick="login()">Sign In</button>
+        <button class="secondary" onclick="document.getElementById('loginEmail').value='instructor@nilevalley.edu'">Use Instructor</button>
+        <button class="secondary" onclick="document.getElementById('loginEmail').value='viewer@nilevalley.edu'">Use Viewer</button>
+      </div>
+      <div id="authOut" class="out">Sign in to receive a Bearer token.</div>
+    </section>
+
+    <!-- Ingestion -->
+    <section class="card">
+      <h2>2. Document Upload / Ingest (Lead Instructor)</h2>
+      <label>Corpus Path</label>
+      <input id="ingestPath" value="data/corpus" />
+      <label><input id="ingestForce" type="checkbox" style="width:auto" /> Force re-index</label>
+      <button onclick="runIngest()">Run Ingest</button>
+      <div id="ingestOut" class="out">Idle.</div>
+    </section>
+
+    <!-- Grounded QA Stream -->
+    <section class="card">
+      <h2>3. Grounded Q&amp;A Stream with Citations</h2>
+      <label>Question</label>
+      <input id="qaQuestion" placeholder="What are the Clean Architecture dependency rules?" />
+      <div class="row">
+        <div><label>Course Code (optional)</label><input id="qaCourse" placeholder="SE-301" /></div>
+        <div><label>Top-K</label><input id="qaTopK" type="number" value="5" min="1" max="20" /></div>
+      </div>
+      <button onclick="runAskStream()">Ask (SSE Stream)</button>
+      <div id="qaOut" class="out">Waiting for question...</div>
+      <div id="qaCitations"></div>
+    </section>
+
+    <!-- D3 Workflow Stream + Cancel -->
+    <section class="card">
+      <h2>4. D3 Workflow Stream (Lead Instructor)</h2>
+      <div class="row">
+        <div><label>Target Role</label><input id="wfRole" value="Backend Engineer" /></div>
+        <div><label>Course Code</label><input id="wfCourse" value="SE-301" /></div>
+      </div>
+      <div class="row">
+        <div>
+          <label>Level</label>
+          <select id="wfLevel">
+            <option value="foundational">foundational</option>
+            <option value="intermediate" selected>intermediate</option>
+            <option value="advanced">advanced</option>
+          </select>
+        </div>
+        <div><label>Items</label><input id="wfItems" type="number" value="3" min="1" max="20" /></div>
+      </div>
+      <button onclick="runWorkflowStream()">Start D3 Stream</button>
+      <button class="danger" onclick="cancelWorkflow()">Cancel Run</button>
+      <div id="wfOut" class="out">Idle.</div>
+    </section>
+
+    <!-- Approval Gate & T6 Exports -->
+    <section class="card">
+      <h2>5. Lead Instructor Approval Gate &amp; T6 Export</h2>
+      <label>Approval ID</label>
+      <input id="approvalId" placeholder="Populated automatically from workflow run" />
+      <label>Reviewer</label>
+      <input id="reviewer" value="instructor@nilevalley.edu" />
+      <label>Comment / Rejection Reason</label>
+      <input id="decisionComment" placeholder="Required for reject" />
+      <label>Edited Payload JSON (for edit_and_approve)</label>
+      <textarea id="editedPayload" placeholder='{"module_outline":{"title":"Updated"}}'></textarea>
+      <div>
+        <button class="success" onclick="decide('approve')">Approve</button>
+        <button class="danger" onclick="decide('reject')">Reject</button>
+        <button onclick="decide('edit_and_approve')">Edit &amp; Approve</button>
+      </div>
+      <div>
+        <button class="secondary" onclick="downloadExport('docx')">Download DOCX</button>
+        <button class="secondary" onclick="downloadExport('pdf')">Download PDF</button>
+      </div>
+      <div id="approvalOut" class="out">No decision yet.</div>
+    </section>
+
+    <!-- Trace & Cost Inspector -->
+    <section class="card">
+      <h2>6. Trace / Cost Inspector (FR-9)</h2>
+      <label>Run ID or Correlation ID</label>
+      <input id="traceInput" placeholder="Paste run_id or X-Correlation-ID" />
+      <div>
+        <button onclick="inspectRun()">Inspect Run</button>
+        <button class="secondary" onclick="inspectTrace()">Inspect Correlation Trace</button>
+      </div>
+      <div id="traceOut" class="out">Enter a run_id or correlation_id.</div>
+    </section>
+  </div>
+
+  <script>
+    let token = localStorage.getItem('edu_token') || '';
+    let activeRunId = '';
+    let activeStreamController = null;
+    let lastCorrelationId = '';
+
+    function headers(json = true) {
+      const h = {};
+      if (json) h['Content-Type'] = 'application/json';
+      if (token) h['Authorization'] = `Bearer ${token}`;
+      return h;
+    }
+
+    function setOut(id, value) {
+      document.getElementById(id).textContent = typeof value === 'string' ? value : JSON.stringify(value, null, 2);
+    }
+
+    function recordCorrelation(resp) {
+      const cid = resp.headers.get('X-Correlation-ID');
+      if (cid) {
+        lastCorrelationId = cid;
+        if (!document.getElementById('traceInput').value) {
+          document.getElementById('traceInput').value = cid;
+        }
+      }
+    }
+
+    async function login() {
+      const resp = await fetch('/api/v1/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: document.getElementById('loginEmail').value,
+          password: document.getElementById('loginPass').value,
+        }),
+      });
+      recordCorrelation(resp);
+      const data = await resp.json();
+      if (!resp.ok) return setOut('authOut', data);
+      token = data.access_token;
+      localStorage.setItem('edu_token', token);
+      document.getElementById('authBadge').textContent = `${data.user.email} (${data.user.role})`;
+      setOut('authOut', data.user);
+    }
+
+    function logout() {
+      token = '';
+      localStorage.removeItem('edu_token');
+      document.getElementById('authBadge').textContent = 'Not signed in';
+      setOut('authOut', 'Signed out.');
+    }
+
+    async function runIngest() {
+      const resp = await fetch('/api/v1/ingest', {
+        method: 'POST',
+        headers: headers(),
+        body: JSON.stringify({
+          path: document.getElementById('ingestPath').value,
+          force: document.getElementById('ingestForce').checked,
+        }),
+      });
+      recordCorrelation(resp);
+      setOut('ingestOut', await resp.json());
+    }
+
+    async function consumeSSE(resp, onEvent) {
+      const reader = resp.body.getReader();
+      const decoder = new TextDecoder();
+      let buf = '';
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        const parts = buf.split('\n\n');
+        buf = parts.pop() || '';
+        for (const frame of parts) {
+          const evLine = frame.split('\n').find(l => l.startsWith('event: '));
+          const dataLine = frame.split('\n').find(l => l.startsWith('data: '));
+          if (evLine && dataLine) {
+            onEvent(evLine.slice(7).trim(), JSON.parse(dataLine.slice(6)));
+          }
+        }
+      }
+    }
+
+    async function runAskStream() {
+      setOut('qaOut', '');
+      document.getElementById('qaCitations').innerHTML = '';
+      const resp = await fetch('/api/v1/ask/stream', {
+        method: 'POST',
+        headers: headers(),
+        body: JSON.stringify({
+          question: document.getElementById('qaQuestion').value,
+          course_code: document.getElementById('qaCourse').value || null,
+          top_k: Number(document.getElementById('qaTopK').value || 5),
+        }),
+      });
+      recordCorrelation(resp);
+      if (!resp.ok) return setOut('qaOut', await resp.text());
+      await consumeSSE(resp, (event, data) => {
+        if (event === 'token') {
+          document.getElementById('qaOut').textContent += data.token;
+        } else if (event === 'chunk_retrieved') {
+          const el = document.createElement('div');
+          el.className = 'cite';
+          el.textContent = `[${data.chunk_id}] ${data.source_path} (p.${data.page_number ?? 'n/a'}) — ${data.section_title ?? ''}`;
+          el.onclick = () => alert(data.quote_snippet || data.chunk_id);
+          document.getElementById('qaCitations').appendChild(el);
+        } else if (event === 'done') {
+          document.getElementById('qaOut').textContent += `\n\n[done session_id=${data.session_id} refused=${data.refused}]`;
+        }
+      });
+    }
+
+    async function runWorkflowStream() {
+      setOut('wfOut', 'Starting...\n');
+      activeStreamController = new AbortController();
+      try {
+        const resp = await fetch('/api/v1/workflows/d3/stream', {
+          method: 'POST',
+          headers: headers(),
+          signal: activeStreamController.signal,
+          body: JSON.stringify({
+            target_role: document.getElementById('wfRole').value,
+            course_code: document.getElementById('wfCourse').value,
+            level: document.getElementById('wfLevel').value,
+            num_items: Number(document.getElementById('wfItems').value || 3),
+          }),
+        });
+        recordCorrelation(resp);
+        if (!resp.ok) return setOut('wfOut', await resp.text());
+        await consumeSSE(resp, (event, data) => {
+          document.getElementById('wfOut').textContent += `[${event}] ${JSON.stringify(data)}\n`;
+          if (data.run_id) {
+            activeRunId = data.run_id;
+            document.getElementById('traceInput').value = data.run_id;
+          }
+          if (data.approval_id) {
+            document.getElementById('approvalId').value = data.approval_id;
+          }
+        });
+      } catch (err) {
+        document.getElementById('wfOut').textContent += `[aborted] ${err}\n`;
+      }
+    }
+
+    async function cancelWorkflow() {
+      if (activeStreamController) activeStreamController.abort();
+      if (!activeRunId) return setOut('wfOut', 'No active run_id to cancel.');
+      const resp = await fetch(`/api/v1/runs/${activeRunId}/cancel`, {
+        method: 'POST',
+        headers: headers(),
+      });
+      setOut('wfOut', await resp.json());
+    }
+
+    async function decide(decision) {
+      const approvalId = document.getElementById('approvalId').value.trim();
+      const body = {
+        decision,
+        reviewer: document.getElementById('reviewer').value.trim(),
+        comment: document.getElementById('decisionComment').value.trim() || null,
+      };
+      if (decision === 'edit_and_approve') {
+        try {
+          body.edited_payload = JSON.parse(document.getElementById('editedPayload').value || '{}');
+        } catch (err) {
+          return setOut('approvalOut', `Invalid JSON in edited_payload: ${err}`);
+        }
+      }
+      const resp = await fetch(`/api/v1/approvals/${approvalId}/decide`, {
+        method: 'POST',
+        headers: headers(),
+        body: JSON.stringify(body),
+      });
+      recordCorrelation(resp);
+      setOut('approvalOut', await resp.json());
+    }
+
+    async function downloadExport(fmt) {
+      const approvalId = document.getElementById('approvalId').value.trim();
+      const resp = await fetch(`/api/v1/approvals/${approvalId}/export`, {
+        method: 'POST',
+        headers: headers(),
+        body: JSON.stringify({ format: fmt }),
+      });
+      if (!resp.ok) return setOut('approvalOut', await resp.text());
+      const blob = await resp.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `curriculum-package-${approvalId}.${fmt}`;
+      a.click();
+      URL.revokeObjectURL(url);
+      setOut('approvalOut', `Downloaded ${fmt.toUpperCase()} export.`);
+    }
+
+    async function inspectRun() {
+      const id = document.getElementById('traceInput').value.trim();
+      const resp = await fetch(`/api/v1/runs/${id}`, { headers: headers(false) });
+      setOut('traceOut', await resp.json());
+    }
+
+    async function inspectTrace() {
+      const id = document.getElementById('traceInput').value.trim() || lastCorrelationId;
+      const resp = await fetch(`/api/v1/traces/${id}`, { headers: headers(false) });
+      setOut('traceOut', await resp.json());
+    }
+  </script>
+</body>
+</html>

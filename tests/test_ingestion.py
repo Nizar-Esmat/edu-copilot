@@ -8,6 +8,7 @@ from pathlib import Path
 from uuid import UUID, uuid4
 
 from fastapi.testclient import TestClient
+from src.application.auth import AuthService, InMemoryAuthStore, seed_demo_accounts
 from src.application.ingestion import (
     ChunkDraft,
     ExtractedDocument,
@@ -209,19 +210,35 @@ def test_ingest_api_endpoint_returns_statuses_and_handles_missing_path(tmp_path:
         embedder=HashEmbeddingProvider(dimension=32),
         repository=repo,
     )
-    app = create_app(ingestion_pipeline_factory=lambda: pipeline)
+    auth_store = InMemoryAuthStore()
+    instructor, _viewer = seed_demo_accounts(
+        auth_store,
+        instructor_password="test-inst-password",
+        viewer_password="test-viewer-password",
+    )
+    auth_service = AuthService(auth_store, secret_key="test-secret-key")
+    headers = {"Authorization": f"Bearer {auth_service.issue_token_for(instructor)}"}
+
+    app = create_app(
+        ingestion_pipeline_factory=lambda: pipeline,
+        auth_service=auth_service,
+    )
     client = TestClient(app)
 
-    missing = client.post("/api/v1/ingest", json={"path": str(tmp_path / "does-not-exist")})
+    missing = client.post(
+        "/api/v1/ingest",
+        json={"path": str(tmp_path / "does-not-exist")},
+        headers=headers,
+    )
     assert missing.status_code == 404
 
-    first = client.post("/api/v1/ingest", json={"path": str(tmp_path)})
+    first = client.post("/api/v1/ingest", json={"path": str(tmp_path)}, headers=headers)
     assert first.status_code == 200
     payload = first.json()
     assert payload["indexed"] == 1
     assert payload["skipped"] == 0
     assert payload["results"][0]["status"] == "indexed"
 
-    second = client.post("/api/v1/ingest", json={"path": str(tmp_path)})
+    second = client.post("/api/v1/ingest", json={"path": str(tmp_path)}, headers=headers)
     assert second.status_code == 200
     assert second.json()["skipped"] == 1
