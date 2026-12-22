@@ -12,7 +12,7 @@ RUN apt-get update \
 
 COPY pyproject.toml README.md LICENSE alembic.ini ./
 COPY src ./src
-COPY alembic ./alembic
+COPY src/infrastructure/persistence/migrations ./src/infrastructure/persistence/migrations
 
 RUN pip install --upgrade pip && pip install . \
     && useradd --create-home --shell /bin/bash appuser \
