@@ -29,17 +29,23 @@ services:
       APP_HOST: 0.0.0.0
       APP_PORT: 8000
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-edu_copilot}:${POSTGRES_PASSWORD:-edu_copilot}@db:5432/${POSTGRES_DB:-edu_copilot}
+      EXPORT_DIR: /app/exports
     ports:
       - "${APP_PORT:-8000}:8000"
+    volumes:
+      - ./data/corpus:/app/data/corpus:ro
+      - ./exports:/app/exports
     depends_on:
       db:
         condition: service_healthy
+    command: >
+      sh -c "alembic upgrade head && uvicorn src.infrastructure.api.main:app --host 0.0.0.0 --port 8000"
     healthcheck:
       test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8000/health').read()\""]
       interval: 10s
       timeout: 5s
       retries: 5
-      start_period: 10s
+      start_period: 15s
 
 volumes:
   pgdata:
