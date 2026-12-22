@@ -43,6 +43,46 @@ class ApprovalStatus(StrEnum):
     PENDING = "pending"
     APPROVED = "approved"
     REJECTED = "rejected"
+    EDITED_AND_APPROVED = "edited_and_approved"
+
+
+class BloomLevel(StrEnum):
+    """Cognitive levels from the revised Bloom's Taxonomy."""
+
+    REMEMBER = "remember"
+    UNDERSTAND = "understand"
+    APPLY = "apply"
+    ANALYZE = "analyze"
+    EVALUATE = "evaluate"
+    CREATE = "create"
+
+
+class DifficultyLevel(StrEnum):
+    """Target proficiency level for a curriculum or assessment request."""
+
+    FOUNDATIONAL = "foundational"
+    INTERMEDIATE = "intermediate"
+    ADVANCED = "advanced"
+
+
+class AgentRole(StrEnum):
+    """Roles participating in the D3 multi-agent curriculum workflow."""
+
+    ORCHESTRATOR = "orchestrator"
+    STANDARDS_MAPPER = "standards_mapper"
+    CURRICULUM_DESIGNER = "curriculum_designer"
+    ITEM_GENERATOR = "item_generator"
+    VALIDATOR = "validator"
+    EXPORTER = "exporter"
+
+
+class ToolName(StrEnum):
+    """Canonical tool identifiers registered in the D3 tool allow-list."""
+
+    SEARCH_CORPUS = "search_corpus"
+    CHECK_BLOOM_RUBRIC = "check_bloom_rubric"
+    VALIDATE_ASSESSMENT_ITEMS = "validate_assessment_items"
+    EXPORT_CURRICULUM_PACKAGE = "export_curriculum_package"
 
 
 class ExportFormat(StrEnum):
@@ -140,8 +180,165 @@ class ApprovalRequest:
     summary: str
     id: UUID = field(default_factory=uuid4)
     payload: dict[str, Any] = field(default_factory=dict)
+    edited_payload: dict[str, Any] | None = None
     status: ApprovalStatus = ApprovalStatus.PENDING
     reviewer: str | None = None
     decision_note: str | None = None
     created_at: datetime = field(default_factory=_utc_now)
     resolved_at: datetime | None = None
+
+    @property
+    def is_approved(self) -> bool:
+        """Return True when a human reviewer approved (with or without edits)."""
+        return self.status in (ApprovalStatus.APPROVED, ApprovalStatus.EDITED_AND_APPROVED)
+
+
+@dataclass(frozen=True, slots=True)
+class CurriculumRequest:
+    """Input contract for the D3 curriculum and assessment design workflow."""
+
+    target_role: str
+    course_code: str
+    level: DifficultyLevel = DifficultyLevel.INTERMEDIATE
+    num_items: int = 5
+    track: str | None = None
+    focus_topics: tuple[str, ...] = ()
+    id: UUID = field(default_factory=uuid4)
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        if not self.target_role.strip():
+            raise ValueError("target_role must be non-empty")
+        if not self.course_code.strip():
+            raise ValueError("course_code must be non-empty")
+        if self.num_items < 1:
+            raise ValueError("num_items must be >= 1")
+
+
+@dataclass(frozen=True, slots=True)
+class CompetencyGap:
+    """A single competency gap identified against the target role framework."""
+
+    competency_id: str
+    title: str
+    description: str
+    target_bloom_level: BloomLevel
+    priority: str = "high"
+    rationale: str = ""
+    citations: list[Citation] = field(default_factory=list)
+
+
+@dataclass(frozen=True, slots=True)
+class CompetencyGapReport:
+    """Output contract of the Standards Mapper agent."""
+
+    target_role: str
+    course_code: str
+    level: DifficultyLevel
+    gaps: list[CompetencyGap]
+    covered_competencies: list[str] = field(default_factory=list)
+    summary: str = ""
+    citations: list[Citation] = field(default_factory=list)
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True, slots=True)
+class ModuleUnit:
+    """A single instructional module within a curriculum outline."""
+
+    module_number: int
+    title: str
+    duration_hours: float
+    learning_objectives: list[str]
+    bloom_levels: list[BloomLevel]
+    competency_ids: list[str] = field(default_factory=list)
+    topics: list[str] = field(default_factory=list)
+    lab_activity: str | None = None
+    citations: list[Citation] = field(default_factory=list)
+
+
+@dataclass(frozen=True, slots=True)
+class ModuleOutline:
+    """Output contract of the Curriculum Designer agent."""
+
+    course_code: str
+    target_role: str
+    title: str
+    level: DifficultyLevel
+    total_duration_hours: float
+    modules: list[ModuleUnit]
+    prerequisites: list[str] = field(default_factory=list)
+    citations: list[Citation] = field(default_factory=list)
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True, slots=True)
+class AssessmentItem:
+    """A single multiple-choice assessment item with grounded citations."""
+
+    item_id: str
+    stem: str
+    options: dict[str, str]
+    correct_answer: str
+    explanation: str
+    bloom_level: BloomLevel
+    citations: list[Citation] = field(default_factory=list)
+    competency_id: str | None = None
+    module_number: int | None = None
+    difficulty: DifficultyLevel = DifficultyLevel.INTERMEDIATE
+
+
+@dataclass(frozen=True, slots=True)
+class AssessmentDraft:
+    """Output contract of the Item Generator agent."""
+
+    course_code: str
+    target_role: str
+    level: DifficultyLevel
+    items: list[AssessmentItem]
+    answer_key: dict[str, str] = field(default_factory=dict)
+    citations: list[Citation] = field(default_factory=list)
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True, slots=True)
+class ValidationIssue:
+    """A single finding emitted by the automated item quality validator."""
+
+    code: str
+    message: str
+    severity: str = "error"
+    item_id: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ValidationReport:
+    """Automated quality validation report for an AssessmentDraft."""
+
+    passed: bool
+    total_items: int
+    valid_items: int
+    issues: list[ValidationIssue] = field(default_factory=list)
+    bloom_distribution: dict[str, int] = field(default_factory=dict)
+    checked_at: datetime = field(default_factory=_utc_now)
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(slots=True)
+class AgentStepTrace:
+    """Inspectable execution trace for one step within an agent run."""
+
+    run_id: UUID
+    step_index: int
+    agent_role: AgentRole
+    action: str
+    status: str
+    id: UUID = field(default_factory=uuid4)
+    tool_calls: list[str] = field(default_factory=list)
+    input_summary: str | None = None
+    output_summary: str | None = None
+    latency_ms: float | None = None
+    token_usage: dict[str, int] = field(default_factory=dict)
+    error_message: str | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
+    created_at: datetime = field(default_factory=_utc_now)

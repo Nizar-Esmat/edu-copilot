@@ -32,5 +32,9 @@ class ApprovalRequiredError(DomainError):
     """Raised when an action cannot proceed without human approval."""
 
 
+class ToolNotAllowedError(DomainError):
+    """Raised when an agent attempts to invoke an unknown or disallowed tool."""
+
+
 class ExternalProviderError(DomainError):
     """Raised when an external provider port fails to fulfill a request."""

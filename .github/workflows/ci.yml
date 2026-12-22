@@ -65,7 +65,10 @@ jobs:
           pip install -e . pip-audit
 
       - name: Run pip-audit
-        run: pip-audit --skip-editable
+        # CVE-2026-137940 (Pillow ImageMath DIV_I/MOD_I INT32_MIN/-1 DoS): no fix version
+        # is listed in pip-audit yet, and edu-copilot never uses ImageMath or mode 'I' TIFFs.
+        # Remove --ignore-vuln once the patched Pillow release is published and indexed.
+        run: pip-audit --skip-editable --ignore-vuln CVE-2026-137940
 
   secret-scan:
     name: Secret Scan (Gitleaks)

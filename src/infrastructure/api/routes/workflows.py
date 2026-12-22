@@ -1,0 +1,197 @@
+"""FastAPI routes for the D3 workflow orchestrator, run inspection, and approvals."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from typing import Any
+from uuid import UUID
+
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel, Field
+
+from src.application.approval_gate import ApprovalDecisionAction, ApprovalGateUseCase
+from src.application.orchestrator import (
+    D3WorkflowOrchestrator,
+    WorkflowStore,
+    serialize_value,
+)
+from src.domain.errors import ConflictError, EntityNotFoundError, ValidationError
+from src.domain.models import CurriculumRequest, DifficultyLevel
+
+
+class D3WorkflowRequest(BaseModel):
+    """Input payload for ``POST /api/v1/workflows/d3``."""
+
+    target_role: str = Field(..., min_length=1)
+    course_code: str = Field(..., min_length=1)
+    level: DifficultyLevel = DifficultyLevel.INTERMEDIATE
+    num_items: int = Field(default=5, ge=1, le=50)
+    track: str | None = None
+    focus_topics: list[str] = Field(default_factory=list)
+
+
+class D3WorkflowResponse(BaseModel):
+    """Response returned by ``POST /api/v1/workflows/d3``."""
+
+    run_id: str
+    status: str
+    degraded: bool = False
+    approval_id: str | None = None
+    response: str | None = None
+    error_message: str | None = None
+    gap_report: dict[str, Any] | None = None
+    module_outline: dict[str, Any] | None = None
+    assessment_draft: dict[str, Any] | None = None
+    validation_report: dict[str, Any] | None = None
+    step_traces: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class ApprovalDecisionRequest(BaseModel):
+    """Input payload for ``POST /api/v1/approvals/{approval_id}/decide``."""
+
+    decision: ApprovalDecisionAction
+    reviewer: str = Field(..., min_length=1)
+    comment: str | None = None
+    edited_payload: dict[str, Any] | None = None
+
+
+class ApprovalDecisionResponse(BaseModel):
+    """Response returned by ``POST /api/v1/approvals/{approval_id}/decide``."""
+
+    approval_id: str
+    run_id: str
+    status: str
+    run_status: str
+    export_unlocked: bool
+    reviewer: str | None = None
+    decision_note: str | None = None
+    diff_summary: str | None = None
+    resolved_at: str | None = None
+
+
+def build_workflows_router(
+    *,
+    store: WorkflowStore,
+    orchestrator_factory: Callable[[], D3WorkflowOrchestrator],
+    approval_gate_factory: Callable[[], ApprovalGateUseCase],
+) -> APIRouter:
+    """Create a FastAPI router bound to the provided workflow dependencies."""
+    router = APIRouter(prefix="/api/v1", tags=["workflows"])
+
+    @router.post("/workflows/d3", response_model=D3WorkflowResponse)
+    async def run_d3_workflow(payload: D3WorkflowRequest) -> D3WorkflowResponse:
+        """Start a D3 curriculum & assessment workflow and pause at the approval gate."""
+        request = CurriculumRequest(
+            target_role=payload.target_role,
+            course_code=payload.course_code,
+            level=payload.level,
+            num_items=payload.num_items,
+            track=payload.track,
+            focus_topics=tuple(payload.focus_topics),
+        )
+        orchestrator = orchestrator_factory()
+        snapshot = await orchestrator.run(request)
+        return D3WorkflowResponse(
+            run_id=str(snapshot.run.id),
+            status=snapshot.run.status.value,
+            degraded=snapshot.degraded,
+            approval_id=(
+                str(snapshot.approval_request.id)
+                if snapshot.approval_request is not None
+                else None
+            ),
+            response=snapshot.run.response,
+            error_message=snapshot.run.error_message,
+            gap_report=(
+                serialize_value(snapshot.gap_report)
+                if snapshot.gap_report is not None
+                else None
+            ),
+            module_outline=(
+                serialize_value(snapshot.module_outline)
+                if snapshot.module_outline is not None
+                else None
+            ),
+            assessment_draft=(
+                serialize_value(snapshot.assessment_draft)
+                if snapshot.assessment_draft is not None
+                else None
+            ),
+            validation_report=(
+                serialize_value(snapshot.validation_report)
+                if snapshot.validation_report is not None
+                else None
+            ),
+            step_traces=[serialize_value(t) for t in snapshot.step_traces],
+        )
+
+    @router.get("/runs/{run_id}", response_model=dict[str, Any])
+    async def get_run(run_id: UUID) -> dict[str, Any]:
+        """Return full persisted state, artifacts, traces, and approval info for a run."""
+        snapshot = store.get_snapshot(run_id)
+        if snapshot is None:
+            run = store.get_run(run_id)
+            if run is None:
+                raise HTTPException(status_code=404, detail=f"Run '{run_id}' not found.")
+            return {"run": serialize_value(run)}
+        return {
+            "run_id": str(snapshot.run.id),
+            "status": snapshot.run.status.value,
+            "degraded": snapshot.degraded,
+            "run": serialize_value(snapshot.run),
+            "request": serialize_value(snapshot.request),
+            "gap_report": serialize_value(snapshot.gap_report),
+            "module_outline": serialize_value(snapshot.module_outline),
+            "assessment_draft": serialize_value(snapshot.assessment_draft),
+            "validation_report": serialize_value(snapshot.validation_report),
+            "step_traces": [serialize_value(t) for t in snapshot.step_traces],
+            "approval_request": (
+                serialize_value(snapshot.approval_request)
+                if snapshot.approval_request is not None
+                else None
+            ),
+        }
+
+    @router.post(
+        "/approvals/{approval_id}/decide",
+        response_model=ApprovalDecisionResponse,
+    )
+    async def decide_approval(
+        approval_id: UUID,
+        payload: ApprovalDecisionRequest,
+    ) -> ApprovalDecisionResponse:
+        """Record a Lead Instructor decision (approve, reject, edit_and_approve)."""
+        gate = approval_gate_factory()
+        try:
+            result = gate.decide(
+                approval_id,
+                decision=payload.decision,
+                reviewer=payload.reviewer,
+                comment=payload.comment,
+                edited_payload=payload.edited_payload,
+            )
+        except EntityNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=exc.message) from exc
+        except ConflictError as exc:
+            raise HTTPException(status_code=409, detail=exc.message) from exc
+        except ValidationError as exc:
+            raise HTTPException(status_code=422, detail=exc.message) from exc
+
+        approval = result.approval
+        return ApprovalDecisionResponse(
+            approval_id=str(approval.id),
+            run_id=str(approval.agent_run_id),
+            status=approval.status.value,
+            run_status=result.run_status.value,
+            export_unlocked=result.export_unlocked,
+            reviewer=approval.reviewer,
+            decision_note=approval.decision_note,
+            diff_summary=result.diff_summary,
+            resolved_at=(
+                approval.resolved_at.isoformat()
+                if approval.resolved_at is not None
+                else None
+            ),
+        )
+
+    return router
