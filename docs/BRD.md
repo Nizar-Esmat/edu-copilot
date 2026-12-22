@@ -129,19 +129,19 @@ Technical instructors and curriculum designers at institutions like **Nile Valle
 
 | BR ID | Requirement | Mapped FR / Twist | Status | Evidence (PR / File / Test) |
 | --- | --- | --- | --- | --- |
-| **BR-01** | Multi-format ingestion | FR-1 | Planned | In progress: synthetic corpus ready (`data/corpus/`, PR #2); ingestion pipeline planned in PR #3 |
-| **BR-02** | T6 OCR w/ per-page confidence & flagging | FR-1 / T6 | Planned | In progress: 4 image-only fixture PDFs in `data/corpus/scanned_pdfs/` (PR #2); `OCRProcessor` port defined (`src/domain/ports.py`); adapter planned in PR #3 |
-| **BR-03** | Structure-aware chunking | FR-2 | Planned | `Chunk` entity defined (`src/domain/models.py`); chunker planned in PR #3 |
-| **BR-04** | Hybrid RAG & strict citations | FR-2 | Planned | `VectorStore` & `EmbeddingProvider` ports + `Citation` model defined; adapter planned in PR #3 |
-| **BR-05** | Refusal on low evidence | FR-2 | Planned | Planned (PR #3 / PR #4) |
-| **BR-06** | Golden-set evaluation | FR-3 | Planned | Planned (PR #3 / PR #4) |
-| **BR-07** | D3 Standards Mapper agent | FR-4 | Planned | Planned (PR #4) |
-| **BR-08** | D3 Curriculum Designer agent | FR-4 | Planned | Planned (PR #4) |
-| **BR-09** | D3 Item Generator agent | FR-5 | Planned | Planned (PR #4) |
-| **BR-10** | Automated item validation pass | FR-5 | Planned | Planned (PR #4) |
-| **BR-11** | Lead Instructor approval gate | FR-5 / D3 | Partial | `ApprovalRequest`, `ApprovalStatus`, and `ApprovalRequiredError` defined (`src/domain/`); enforcement planned in PR #4–#5 |
-| **BR-12** | T6 DOCX & PDF cited exports | T6 | Partial | `DocumentExporter` port and `ExportFormat` enum defined (`src/domain/`); renderer planned in PR #5 |
-| **BR-13** | SSE streaming & cancellation | FR-6 | Planned | `AgentRunStatus.CANCELLED` defined (`src/domain/models.py`); SSE endpoint planned in PR #5 |
-| **BR-14** | Minimal UI & OpenAPI | FR-7 | Partial | FastAPI `/health` and `/ready` + auto-OpenAPI scaffolded (`src/infrastructure/api/main.py`, PR #1); UI & full routes planned in PR #5 |
-| **BR-15** | Server-enforced RBAC | FR-8 | Planned | Planned (PR #5) |
-| **BR-16** | Correlation ID & token/cost telemetry | FR-9 | Planned | Planned (PR #5) |
+| **BR-01** | Multi-format ingestion | FR-1 | Implemented | `src/application/ingestion.py`, `src/infrastructure/ingestion/`, `POST /api/v1/ingest`, `tests/test_ingestion.py` (PR #3) |
+| **BR-02** | T6 OCR w/ per-page confidence & flagging | FR-1 / T6 | Implemented | `src/infrastructure/ocr/processor.py`, `data/corpus/scanned_pdfs/`, `tests/test_ocr.py`, `tests/integration/test_ocr_scanned_pdf.py` (PR #3) |
+| **BR-03** | Structure-aware chunking | FR-2 | Implemented | `src/application/ingestion.py` (~450 tokens, 60-token overlap, table headers), `tests/unit/test_chunking_and_ingestion.py` (PR #3) |
+| **BR-04** | Hybrid RAG & strict citations | FR-2 | Implemented | `src/infrastructure/persistence/hybrid_vector_store.py`, `src/application/rag_qa.py`, `tests/test_hybrid_vector_store.py`, `tests/integration/test_hybrid_search.py` (PR #4) |
+| **BR-05** | Refusal on low evidence | FR-2 | Implemented | `GroundedQAService` (`RAG_MIN_EVIDENCE_SCORE=0.015`), `tests/unit/test_rag_qa.py` (PR #4) |
+| **BR-06** | Golden-set evaluation | FR-3 | Implemented | `eval/golden_set.json` (28 cases), `eval/run_eval.py`, `docs/EVALUATION.md`, `tests/unit/test_eval_harness.py` (PR #5) |
+| **BR-07** | D3 Standards Mapper agent | FR-4 | Implemented | `src/application/agents/standards_mapper.py`, `tests/unit/test_d3_workflow_and_gate.py` (PR #6) |
+| **BR-08** | D3 Curriculum Designer agent | FR-4 | Implemented | `src/application/agents/curriculum_designer.py`, `tests/unit/test_d3_workflow_and_gate.py` (PR #6) |
+| **BR-09** | D3 Item Generator agent | FR-5 | Implemented | `src/application/agents/item_generator.py`, `tests/unit/test_d3_workflow_and_gate.py` (PR #6) |
+| **BR-10** | Automated item validation pass | FR-5 | Implemented | `validate_assessment_items` + single repair retry (`src/application/agents/item_generator.py`), `tests/unit/test_d3_workflow_and_gate.py` (PR #6) |
+| **BR-11** | Lead Instructor approval gate | FR-5 / D3 | Implemented | `src/application/approval_gate.py`, `src/application/tool_registry.py`, migration `0002_agent_runs_and_approvals`, `POST /api/v1/approvals/{id}/decide` (PR #6) |
+| **BR-12** | T6 DOCX & PDF cited exports | T6 | Implemented | `src/infrastructure/exporters/docx_exporter.py`, `pdf_exporter.py`, `src/application/export_package.py`, `POST /api/v1/approvals/{id}/export` (PR #7) |
+| **BR-13** | SSE streaming & cancellation | FR-6 | Implemented | `src/infrastructure/api/routes/streaming.py` (`/ask/stream`, `/workflows/d3/stream`, `/runs/{id}/cancel`) (PR #7) |
+| **BR-14** | Minimal UI & OpenAPI | FR-7 | Implemented | `src/infrastructure/api/static/index.html` (`GET /`), `/docs`, `GET /api/v1/sessions*` (PR #7) |
+| **BR-15** | Server-enforced RBAC | FR-8 | Implemented | `src/application/auth.py`, `src/infrastructure/api/dependencies.py`, migration `0003_auth_and_sessions`, `src/infrastructure/persistence/seed_users.py` (PR #7) |
+| **BR-16** | Correlation ID & token/cost telemetry | FR-9 | Implemented | `src/infrastructure/observability/`, migration `0004_llm_usage_logs`, `GET /api/v1/traces/{correlation_id}` (PR #7) |
