@@ -7,7 +7,7 @@ from typing import Annotated, Any
 from uuid import UUID
 
 from fastapi import Depends, FastAPI, HTTPException
-from fastapi.responses import JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel, Field
 
 from src.application.agents import (
@@ -38,6 +38,10 @@ from src.domain.models import ExportFormat, User
 from src.infrastructure.api.dependencies import build_auth_dependencies
 from src.infrastructure.api.routes.auth import build_auth_router
 from src.infrastructure.api.routes.sessions import build_sessions_router
+from src.infrastructure.api.routes.streaming import (
+    RunCancellationRegistry,
+    build_streaming_router,
+)
 from src.infrastructure.api.routes.traces import build_traces_router
 from src.infrastructure.api.routes.workflows import build_workflows_router
 from src.infrastructure.cli.ingest import build_default_ingestion_pipeline
@@ -303,6 +307,7 @@ def create_app(
             require_authenticated=require_authenticated,
         )
     )
+    resolved_cancellation_registry = RunCancellationRegistry()
     application.include_router(
         build_workflows_router(
             store=resolved_store,
@@ -315,6 +320,24 @@ def create_app(
             export_use_case_factory=resolved_export_factory,
         )
     )
+    application.include_router(
+        build_streaming_router(
+            qa_service_factory=qa_service_factory,
+            orchestrator_factory=resolved_orchestrator_factory,
+            store=resolved_store,
+            session_store=resolved_session_store,
+            cancellation_registry=resolved_cancellation_registry,
+            require_authenticated=require_authenticated,
+            require_lead_instructor=require_lead_instructor,
+        )
+    )
+
+    ui_path = Path(__file__).parent / "static" / "index.html"
+
+    @application.get("/", response_class=HTMLResponse, include_in_schema=False)
+    async def web_ui() -> HTMLResponse:
+        """Serve the single-page functional HTML/JS UI."""
+        return HTMLResponse(content=ui_path.read_text(encoding="utf-8"))
 
     @application.get("/health", tags=["probes"])
     async def health() -> dict[str, str]:
