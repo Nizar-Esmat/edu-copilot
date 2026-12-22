@@ -1,16 +1,15 @@
 """FastAPI routes for the D3 workflow orchestrator, run inspection, and approvals."""
 
-from __future__ import annotations
-
 from collections.abc import Callable
-from typing import Any
+from typing import Annotated, Any
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from src.application.approval_gate import ApprovalDecisionAction, ApprovalGateUseCase
+from src.application.auth import SessionStore
 from src.application.export_package import ExportPackageUseCase
 from src.application.orchestrator import (
     D3WorkflowOrchestrator,
@@ -23,7 +22,7 @@ from src.domain.errors import (
     EntityNotFoundError,
     ValidationError,
 )
-from src.domain.models import CurriculumRequest, DifficultyLevel, ExportFormat
+from src.domain.models import CurriculumRequest, DifficultyLevel, ExportFormat, User
 
 
 class D3WorkflowRequest(BaseModel):
@@ -35,6 +34,7 @@ class D3WorkflowRequest(BaseModel):
     num_items: int = Field(default=5, ge=1, le=50)
     track: str | None = None
     focus_topics: list[str] = Field(default_factory=list)
+    session_id: UUID | None = None
 
 
 class D3WorkflowResponse(BaseModel):
@@ -42,6 +42,7 @@ class D3WorkflowResponse(BaseModel):
 
     run_id: str
     status: str
+    session_id: str | None = None
     degraded: bool = False
     approval_id: str | None = None
     response: str | None = None
@@ -95,13 +96,19 @@ def build_workflows_router(
     store: WorkflowStore,
     orchestrator_factory: Callable[[], D3WorkflowOrchestrator],
     approval_gate_factory: Callable[[], ApprovalGateUseCase],
+    require_authenticated: Callable[..., User],
+    require_lead_instructor: Callable[..., User],
+    session_store: SessionStore | None = None,
     export_use_case_factory: Callable[[], ExportPackageUseCase] | None = None,
 ) -> APIRouter:
     """Create a FastAPI router bound to the provided workflow dependencies."""
     router = APIRouter(prefix="/api/v1", tags=["workflows"])
 
     @router.post("/workflows/d3", response_model=D3WorkflowResponse)
-    async def run_d3_workflow(payload: D3WorkflowRequest) -> D3WorkflowResponse:
+    async def run_d3_workflow(
+        payload: D3WorkflowRequest,
+        user: Annotated[User, Depends(require_lead_instructor)],
+    ) -> D3WorkflowResponse:
         """Start a D3 curriculum & assessment workflow and pause at the approval gate."""
         request = CurriculumRequest(
             target_role=payload.target_role,
@@ -113,9 +120,55 @@ def build_workflows_router(
         )
         orchestrator = orchestrator_factory()
         snapshot = await orchestrator.run(request)
+
+        resolved_session_id: str | None = None
+        if session_store is not None:
+            session = (
+                session_store.get_session(payload.session_id)
+                if payload.session_id is not None
+                else None
+            )
+            if session is None:
+                session = session_store.create_session(
+                    user.id,
+                    title=f"D3 Workflow: {payload.course_code} ({payload.target_role})",
+                )
+            resolved_session_id = str(session.id)
+            session_store.append_message(
+                session.id,
+                role="user",
+                content=(
+                    f"Run D3 workflow for {payload.target_role} "
+                    f"(course={payload.course_code}, level={payload.level.value}, "
+                    f"num_items={payload.num_items})."
+                ),
+                run_id=snapshot.run.id,
+                metadata={"type": "d3_workflow_request"},
+            )
+            session_store.append_message(
+                session.id,
+                role="assistant",
+                content=(
+                    snapshot.run.response
+                    or f"Workflow {snapshot.run.status.value} (run_id={snapshot.run.id})."
+                ),
+                run_id=snapshot.run.id,
+                metadata={
+                    "type": "d3_workflow_result",
+                    "status": snapshot.run.status.value,
+                    "degraded": snapshot.degraded,
+                    "approval_id": (
+                        str(snapshot.approval_request.id)
+                        if snapshot.approval_request is not None
+                        else None
+                    ),
+                },
+            )
+
         return D3WorkflowResponse(
             run_id=str(snapshot.run.id),
             status=snapshot.run.status.value,
+            session_id=resolved_session_id,
             degraded=snapshot.degraded,
             approval_id=(
                 str(snapshot.approval_request.id)
@@ -148,7 +201,10 @@ def build_workflows_router(
         )
 
     @router.get("/runs/{run_id}", response_model=dict[str, Any])
-    async def get_run(run_id: UUID) -> dict[str, Any]:
+    async def get_run(
+        run_id: UUID,
+        _user: Annotated[User, Depends(require_authenticated)],
+    ) -> dict[str, Any]:
         """Return full persisted state, artifacts, traces, and approval info for a run."""
         snapshot = store.get_snapshot(run_id)
         if snapshot is None:
@@ -181,6 +237,7 @@ def build_workflows_router(
     async def decide_approval(
         approval_id: UUID,
         payload: ApprovalDecisionRequest,
+        _user: Annotated[User, Depends(require_lead_instructor)],
     ) -> ApprovalDecisionResponse:
         """Record a Lead Instructor decision (approve, reject, edit_and_approve)."""
         gate = approval_gate_factory()
@@ -220,6 +277,7 @@ def build_workflows_router(
     async def export_approved_package(
         approval_id: UUID,
         payload: ExportPackageRequest,
+        _user: Annotated[User, Depends(require_lead_instructor)],
     ) -> FileResponse:
         """Export an approved curriculum package as DOCX or PDF."""
         if export_use_case_factory is None:

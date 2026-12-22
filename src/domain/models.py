@@ -93,6 +93,13 @@ class ExportFormat(StrEnum):
     MARKDOWN = "markdown"
 
 
+class UserRole(StrEnum):
+    """Server-enforced RBAC roles (FR-8)."""
+
+    VIEWER = "viewer"
+    LEAD_INSTRUCTOR = "lead_instructor"
+
+
 @dataclass(slots=True)
 class Document:
     """Represents a source educational document ingested into the system."""
@@ -340,5 +347,43 @@ class AgentStepTrace:
     latency_ms: float | None = None
     token_usage: dict[str, int] = field(default_factory=dict)
     error_message: str | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
+    created_at: datetime = field(default_factory=_utc_now)
+
+
+@dataclass(slots=True)
+class User:
+    """Authenticated user account for server-enforced RBAC (FR-8)."""
+
+    email: str
+    full_name: str
+    role: UserRole
+    password_hash: str
+    id: UUID = field(default_factory=uuid4)
+    is_active: bool = True
+    created_at: datetime = field(default_factory=_utc_now)
+
+
+@dataclass(slots=True)
+class ChatSession:
+    """Persistent conversation/workflow session owned by a user (FR-7)."""
+
+    user_id: UUID
+    title: str
+    id: UUID = field(default_factory=uuid4)
+    metadata: dict[str, Any] = field(default_factory=dict)
+    created_at: datetime = field(default_factory=_utc_now)
+    updated_at: datetime = field(default_factory=_utc_now)
+
+
+@dataclass(slots=True)
+class SessionMessage:
+    """A single Q/A or workflow turn stored inside a ``ChatSession`` (FR-7)."""
+
+    session_id: UUID
+    role: str
+    content: str
+    id: UUID = field(default_factory=uuid4)
+    run_id: UUID | None = None
     metadata: dict[str, Any] = field(default_factory=dict)
     created_at: datetime = field(default_factory=_utc_now)

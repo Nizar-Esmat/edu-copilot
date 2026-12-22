@@ -8,6 +8,7 @@ from typing import Any
 from uuid import UUID, uuid4
 
 from fastapi.testclient import TestClient
+from src.application.auth import AuthService, InMemoryAuthStore, seed_demo_accounts
 from src.application.rag_qa import (
     REFUSAL_ANSWER,
     GroundedQAService,
@@ -169,7 +170,19 @@ def test_ask_endpoint_returns_grounded_answer_with_citations() -> None:
         llm=llm,
         min_evidence_score=0.015,
     )
-    app = create_app(qa_service_factory=lambda: service)
+    auth_store = InMemoryAuthStore()
+    _instructor, viewer = seed_demo_accounts(
+        auth_store,
+        instructor_password="test-inst-password",
+        viewer_password="test-viewer-password",
+    )
+    auth_service = AuthService(auth_store, secret_key="test-secret-key")
+    headers = {"Authorization": f"Bearer {auth_service.issue_token_for(viewer)}"}
+
+    app = create_app(
+        qa_service_factory=lambda: service,
+        auth_service=auth_service,
+    )
     client = TestClient(app)
 
     response = client.post(
@@ -180,6 +193,7 @@ def test_ask_endpoint_returns_grounded_answer_with_citations() -> None:
             "course_code": "SE-301",
             "doc_version": "v2.1",
         },
+        headers=headers,
     )
     assert response.status_code == 200
     payload = response.json()

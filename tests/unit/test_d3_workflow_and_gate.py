@@ -20,6 +20,7 @@ from src.application.approval_gate import (
     ApprovalDecisionAction,
     ApprovalGateUseCase,
 )
+from src.application.auth import AuthService, InMemoryAuthStore, seed_demo_accounts
 from src.application.orchestrator import (
     D3WorkflowOrchestrator,
     InMemoryWorkflowStore,
@@ -547,6 +548,15 @@ def test_approval_gate_transitions_and_api_endpoints() -> None:
             _valid_items_json(chunk.chunk_id),
         ]
     )
+    auth_store = InMemoryAuthStore()
+    instructor, _viewer = seed_demo_accounts(
+        auth_store,
+        instructor_password="test-inst-password",
+        viewer_password="test-viewer-password",
+    )
+    auth_service = AuthService(auth_store, secret_key="test-secret-key")
+    headers = {"Authorization": f"Bearer {auth_service.issue_token_for(instructor)}"}
+
     app = create_app(
         workflow_store=api_store,
         orchestrator_factory=lambda: _build_orchestrator(
@@ -555,6 +565,7 @@ def test_approval_gate_transitions_and_api_endpoints() -> None:
             store=api_store,
         ),
         approval_gate_factory=lambda: ApprovalGateUseCase(api_store),
+        auth_service=auth_service,
     )
     client = TestClient(app)
 
@@ -566,6 +577,7 @@ def test_approval_gate_transitions_and_api_endpoints() -> None:
             "level": "intermediate",
             "num_items": 1,
         },
+        headers=headers,
     )
     assert create_resp.status_code == 200
     body = create_resp.json()
@@ -573,7 +585,7 @@ def test_approval_gate_transitions_and_api_endpoints() -> None:
     api_run_id = body["run_id"]
     api_approval_id = body["approval_id"]
 
-    get_resp = client.get(f"/api/v1/runs/{api_run_id}")
+    get_resp = client.get(f"/api/v1/runs/{api_run_id}", headers=headers)
     assert get_resp.status_code == 200
     assert get_resp.json()["status"] == "awaiting_approval"
 
@@ -585,6 +597,7 @@ def test_approval_gate_transitions_and_api_endpoints() -> None:
             "comment": "Tightened stem phrasing.",
             "edited_payload": {"assessment_draft": {"items": []}},
         },
+        headers=headers,
     )
     assert decide_resp.status_code == 200
     decided = decide_resp.json()

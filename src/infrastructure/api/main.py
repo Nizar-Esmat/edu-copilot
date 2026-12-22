@@ -1,13 +1,12 @@
 """FastAPI application entrypoint with liveness and readiness probes."""
 
-from __future__ import annotations
-
 import os
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
+from uuid import UUID
 
-from fastapi import FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
@@ -17,6 +16,15 @@ from src.application.agents import (
     StandardsMapperAgent,
 )
 from src.application.approval_gate import ApprovalGateUseCase
+from src.application.auth import (
+    AuthService,
+    InMemoryAuthStore,
+    InMemorySessionStore,
+    SessionStore,
+    resolve_auth_secret,
+    resolve_token_ttl_minutes,
+    seed_demo_accounts,
+)
 from src.application.export_package import ExportPackageUseCase
 from src.application.ingestion import IngestionPipeline
 from src.application.orchestrator import (
@@ -26,7 +34,10 @@ from src.application.orchestrator import (
 )
 from src.application.rag_qa import GroundedQAService
 from src.application.tool_registry import ToolRegistry
-from src.domain.models import ExportFormat
+from src.domain.models import ExportFormat, User
+from src.infrastructure.api.dependencies import build_auth_dependencies
+from src.infrastructure.api.routes.auth import build_auth_router
+from src.infrastructure.api.routes.sessions import build_sessions_router
 from src.infrastructure.api.routes.workflows import build_workflows_router
 from src.infrastructure.cli.ingest import build_default_ingestion_pipeline
 from src.infrastructure.exporters import (
@@ -127,6 +138,7 @@ class AskRequest(BaseModel):
     course_code: str | None = None
     doc_version: str | None = None
     min_ocr_confidence: float | None = Field(default=None, ge=0.0, le=1.0)
+    session_id: UUID | None = None
 
 
 class CitationResponse(BaseModel):
@@ -148,6 +160,7 @@ class AskResponse(BaseModel):
     citations: list[CitationResponse]
     retrieved_chunk_count: int
     top_score: float | None = None
+    session_id: str | None = None
 
 
 def _normalize_postgres_dsn(dsn: str) -> str:
@@ -202,6 +215,8 @@ def create_app(
     orchestrator_factory: WorkflowOrchestratorFactory | None = None,
     approval_gate_factory: ApprovalGateFactory | None = None,
     export_use_case_factory: ExportUseCaseFactory | None = None,
+    auth_service: AuthService | None = None,
+    session_store: SessionStore | None = None,
 ) -> FastAPI:
     """Construct and configure the FastAPI application."""
     application = FastAPI(
@@ -209,6 +224,23 @@ def create_app(
         version="0.1.0",
         description="AI-powered educational copilot service.",
     )
+
+    if auth_service is None:
+        auth_store = InMemoryAuthStore()
+        seed_demo_accounts(auth_store)
+        resolved_auth_service = AuthService(
+            auth_store,
+            secret_key=resolve_auth_secret(),
+            ttl_minutes=resolve_token_ttl_minutes(),
+        )
+    else:
+        resolved_auth_service = auth_service
+
+    resolved_session_store: SessionStore = session_store or InMemorySessionStore()
+    get_current_user, require_authenticated, require_lead_instructor = build_auth_dependencies(
+        resolved_auth_service
+    )
+
     resolved_store: WorkflowStore = workflow_store or InMemoryWorkflowStore()
     resolved_orchestrator_factory: WorkflowOrchestratorFactory = (
         orchestrator_factory
@@ -220,11 +252,27 @@ def create_app(
     resolved_export_factory: ExportUseCaseFactory = export_use_case_factory or (
         lambda: build_default_export_use_case(resolved_store)
     )
+
+    application.include_router(
+        build_auth_router(
+            auth_service=resolved_auth_service,
+            get_current_user=get_current_user,
+        )
+    )
+    application.include_router(
+        build_sessions_router(
+            session_store=resolved_session_store,
+            require_authenticated=require_authenticated,
+        )
+    )
     application.include_router(
         build_workflows_router(
             store=resolved_store,
             orchestrator_factory=resolved_orchestrator_factory,
             approval_gate_factory=resolved_gate_factory,
+            require_authenticated=require_authenticated,
+            require_lead_instructor=require_lead_instructor,
+            session_store=resolved_session_store,
             export_use_case_factory=resolved_export_factory,
         )
     )
@@ -246,7 +294,10 @@ def create_app(
         return JSONResponse(status_code=status_code, content=payload)
 
     @application.post("/api/v1/ingest", response_model=IngestResponse, tags=["ingestion"])
-    async def ingest_corpus(request: IngestRequest) -> IngestResponse:
+    async def ingest_corpus(
+        request: IngestRequest,
+        _user: Annotated[User, Depends(require_lead_instructor)],
+    ) -> IngestResponse:
         """Trigger idempotent staged ingestion for a corpus directory or file."""
         target = Path(request.path)
         if not target.exists():
@@ -277,7 +328,10 @@ def create_app(
         )
 
     @application.post("/api/v1/ask", response_model=AskResponse, tags=["rag"])
-    async def ask_question(request: AskRequest) -> AskResponse:
+    async def ask_question(
+        request: AskRequest,
+        user: Annotated[User, Depends(require_authenticated)],
+    ) -> AskResponse:
         """Answer a question strictly from retrieved corpus evidence or refuse explicitly."""
         qa_service = qa_service_factory()
         result = await qa_service.ask(
@@ -287,6 +341,35 @@ def create_app(
             doc_version=request.doc_version,
             min_ocr_confidence=request.min_ocr_confidence,
         )
+
+        session = (
+            resolved_session_store.get_session(request.session_id)
+            if request.session_id is not None
+            else None
+        )
+        if session is None:
+            session = resolved_session_store.create_session(
+                user.id,
+                title=request.question[:80],
+            )
+        resolved_session_store.append_message(
+            session.id,
+            role="user",
+            content=request.question,
+            metadata={"type": "rag_question"},
+        )
+        resolved_session_store.append_message(
+            session.id,
+            role="assistant",
+            content=result.answer,
+            metadata={
+                "type": "rag_answer",
+                "refused": result.refused,
+                "retrieved_chunk_count": result.retrieved_chunk_count,
+                "top_score": result.top_score,
+            },
+        )
+
         return AskResponse(
             answer=result.answer,
             refused=result.refused,
@@ -303,6 +386,7 @@ def create_app(
             ],
             retrieved_chunk_count=result.retrieved_chunk_count,
             top_score=result.top_score,
+            session_id=str(session.id),
         )
 
     return application
