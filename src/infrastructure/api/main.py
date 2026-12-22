@@ -38,6 +38,7 @@ from src.domain.models import ExportFormat, User
 from src.infrastructure.api.dependencies import build_auth_dependencies
 from src.infrastructure.api.routes.auth import build_auth_router
 from src.infrastructure.api.routes.sessions import build_sessions_router
+from src.infrastructure.api.routes.traces import build_traces_router
 from src.infrastructure.api.routes.workflows import build_workflows_router
 from src.infrastructure.cli.ingest import build_default_ingestion_pipeline
 from src.infrastructure.exporters import (
@@ -45,6 +46,13 @@ from src.infrastructure.exporters import (
     PdfCurriculumExporter,
 )
 from src.infrastructure.llm import create_embedding_provider, create_llm_provider
+from src.infrastructure.observability import (
+    CorrelationIdMiddleware,
+    InMemoryLLMUsageStore,
+    LLMUsageStore,
+    TracedEmbeddingProvider,
+    TracedLLMProvider,
+)
 from src.infrastructure.persistence import HybridVectorStore, create_session_factory
 
 ReadinessCheck = Callable[[], tuple[bool, str]]
@@ -66,10 +74,31 @@ def build_default_qa_service() -> GroundedQAService:
 
 def build_default_workflow_orchestrator(
     store: WorkflowStore,
+    usage_store: LLMUsageStore | None = None,
 ) -> D3WorkflowOrchestrator:
     """Wire the default D3 workflow orchestrator using environment configuration."""
-    llm = create_llm_provider()
-    embedder = create_embedding_provider()
+    raw_llm = create_llm_provider()
+    raw_embedder = create_embedding_provider()
+    llm = (
+        TracedLLMProvider(
+            raw_llm,
+            usage_store,
+            provider_name=os.getenv("LLM_PROVIDER", "openai"),
+            model_name=os.getenv("LLM_MODEL", "gpt-4o-mini"),
+        )
+        if usage_store is not None
+        else raw_llm
+    )
+    embedder = (
+        TracedEmbeddingProvider(
+            raw_embedder,
+            usage_store,
+            provider_name=os.getenv("EMBEDDING_PROVIDER", "hash"),
+            model_name=os.getenv("EMBEDDING_MODEL", "text-embedding-3-small"),
+        )
+        if usage_store is not None
+        else raw_embedder
+    )
     vector_store = HybridVectorStore(create_session_factory())
     registry = ToolRegistry(approval_lookup=store.get_approval)
     qa_fallback = GroundedQAService(
@@ -217,6 +246,7 @@ def create_app(
     export_use_case_factory: ExportUseCaseFactory | None = None,
     auth_service: AuthService | None = None,
     session_store: SessionStore | None = None,
+    usage_store: LLMUsageStore | None = None,
 ) -> FastAPI:
     """Construct and configure the FastAPI application."""
     application = FastAPI(
@@ -224,6 +254,7 @@ def create_app(
         version="0.1.0",
         description="AI-powered educational copilot service.",
     )
+    application.add_middleware(CorrelationIdMiddleware)
 
     if auth_service is None:
         auth_store = InMemoryAuthStore()
@@ -237,6 +268,7 @@ def create_app(
         resolved_auth_service = auth_service
 
     resolved_session_store: SessionStore = session_store or InMemorySessionStore()
+    resolved_usage_store: LLMUsageStore = usage_store or InMemoryLLMUsageStore()
     get_current_user, require_authenticated, require_lead_instructor = build_auth_dependencies(
         resolved_auth_service
     )
@@ -244,7 +276,7 @@ def create_app(
     resolved_store: WorkflowStore = workflow_store or InMemoryWorkflowStore()
     resolved_orchestrator_factory: WorkflowOrchestratorFactory = (
         orchestrator_factory
-        or (lambda: build_default_workflow_orchestrator(resolved_store))
+        or (lambda: build_default_workflow_orchestrator(resolved_store, resolved_usage_store))
     )
     resolved_gate_factory: ApprovalGateFactory = approval_gate_factory or (
         lambda: ApprovalGateUseCase(resolved_store)
@@ -266,6 +298,12 @@ def create_app(
         )
     )
     application.include_router(
+        build_traces_router(
+            usage_store=resolved_usage_store,
+            require_authenticated=require_authenticated,
+        )
+    )
+    application.include_router(
         build_workflows_router(
             store=resolved_store,
             orchestrator_factory=resolved_orchestrator_factory,
@@ -273,6 +311,7 @@ def create_app(
             require_authenticated=require_authenticated,
             require_lead_instructor=require_lead_instructor,
             session_store=resolved_session_store,
+            usage_store=resolved_usage_store,
             export_use_case_factory=resolved_export_factory,
         )
     )

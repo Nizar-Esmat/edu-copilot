@@ -23,6 +23,8 @@ from src.domain.errors import (
     ValidationError,
 )
 from src.domain.models import CurriculumRequest, DifficultyLevel, ExportFormat, User
+from src.infrastructure.observability.context import get_correlation_id
+from src.infrastructure.observability.ledger import LLMUsageStore, summarize_usage
 
 
 class D3WorkflowRequest(BaseModel):
@@ -99,6 +101,7 @@ def build_workflows_router(
     require_authenticated: Callable[..., User],
     require_lead_instructor: Callable[..., User],
     session_store: SessionStore | None = None,
+    usage_store: LLMUsageStore | None = None,
     export_use_case_factory: Callable[[], ExportPackageUseCase] | None = None,
 ) -> APIRouter:
     """Create a FastAPI router bound to the provided workflow dependencies."""
@@ -120,6 +123,12 @@ def build_workflows_router(
         )
         orchestrator = orchestrator_factory()
         snapshot = await orchestrator.run(request)
+        correlation_id = get_correlation_id()
+        if correlation_id:
+            snapshot.run.metadata["correlation_id"] = correlation_id
+            for trace in snapshot.step_traces:
+                trace.metadata["correlation_id"] = correlation_id
+            store.save_snapshot(snapshot)
 
         resolved_session_id: str | None = None
         if session_store is not None:
@@ -206,15 +215,22 @@ def build_workflows_router(
         _user: Annotated[User, Depends(require_authenticated)],
     ) -> dict[str, Any]:
         """Return full persisted state, artifacts, traces, and approval info for a run."""
+        usage_entries = usage_store.list_by_run_id(run_id) if usage_store is not None else []
         snapshot = store.get_snapshot(run_id)
         if snapshot is None:
             run = store.get_run(run_id)
             if run is None:
                 raise HTTPException(status_code=404, detail=f"Run '{run_id}' not found.")
-            return {"run": serialize_value(run)}
+            return {
+                "run": serialize_value(run),
+                "correlation_id": run.metadata.get("correlation_id"),
+                "token_cost_summary": summarize_usage(usage_entries),
+                "llm_usage_logs": [e.to_dict() for e in usage_entries],
+            }
         return {
             "run_id": str(snapshot.run.id),
             "status": snapshot.run.status.value,
+            "correlation_id": snapshot.run.metadata.get("correlation_id"),
             "degraded": snapshot.degraded,
             "run": serialize_value(snapshot.run),
             "request": serialize_value(snapshot.request),
@@ -228,6 +244,8 @@ def build_workflows_router(
                 if snapshot.approval_request is not None
                 else None
             ),
+            "token_cost_summary": summarize_usage(usage_entries),
+            "llm_usage_logs": [e.to_dict() for e in usage_entries],
         }
 
     @router.post(
