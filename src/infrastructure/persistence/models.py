@@ -31,6 +31,20 @@ from src.infrastructure.persistence.config import get_embedding_dimension
 EMBEDDING_DIMENSION = get_embedding_dimension()
 
 VALID_DOCUMENT_STATUSES = ("pending", "indexed", "failed", "needs_review")
+VALID_AGENT_RUN_STATUSES = (
+    "pending",
+    "running",
+    "awaiting_approval",
+    "completed",
+    "failed",
+    "cancelled",
+)
+VALID_APPROVAL_STATUSES = (
+    "pending",
+    "approved",
+    "rejected",
+    "edited_and_approved",
+)
 
 
 class DocumentRecord(Base):
@@ -145,3 +159,140 @@ class ChunkRecord(Base):
     )
 
     document: Mapped[DocumentRecord] = relationship(back_populates="chunks")
+
+
+class AgentRunRecord(Base):
+    """Persisted execution state, artifacts, and step traces for a D3 agent run."""
+
+    __tablename__ = "agent_runs"
+    __table_args__ = (
+        Index("ix_agent_runs_status", "status"),
+        Index("ix_agent_runs_course_code", "course_code"),
+        Index("ix_agent_runs_created_at", "created_at"),
+        CheckConstraint(
+            "status IN ('pending', 'running', 'awaiting_approval', "
+            "'completed', 'failed', 'cancelled')",
+            name="status_valid",
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid4,
+    )
+    prompt: Mapped[str] = mapped_column(Text, nullable=False)
+    course_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    target_role: Mapped[str | None] = mapped_column(String(256), nullable=True)
+    level: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    status: Mapped[str] = mapped_column(
+        String(32),
+        nullable=False,
+        default="pending",
+        server_default=text("'pending'"),
+    )
+    response: Mapped[str | None] = mapped_column(Text, nullable=True)
+    request_payload: Mapped[dict[str, Any]] = mapped_column(
+        JSONB,
+        nullable=False,
+        default=dict,
+        server_default=text("'{}'::jsonb"),
+    )
+    gap_report: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    module_outline: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    assessment_draft: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    validation_report: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    step_traces: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB,
+        nullable=False,
+        default=list,
+        server_default=text("'[]'::jsonb"),
+    )
+    citations: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB,
+        nullable=False,
+        default=list,
+        server_default=text("'[]'::jsonb"),
+    )
+    error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    metadata_: Mapped[dict[str, Any]] = mapped_column(
+        "metadata",
+        JSONB,
+        nullable=False,
+        default=dict,
+        server_default=text("'{}'::jsonb"),
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        onupdate=func.now(),
+    )
+    completed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+
+    approval_requests: Mapped[list[ApprovalRequestRecord]] = relationship(
+        back_populates="agent_run",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+
+
+class ApprovalRequestRecord(Base):
+    """Persisted human-in-the-loop approval decision linked to an agent run."""
+
+    __tablename__ = "approval_requests"
+    __table_args__ = (
+        Index("ix_approval_requests_agent_run_id", "agent_run_id"),
+        Index("ix_approval_requests_status", "status"),
+        CheckConstraint(
+            "status IN ('pending', 'approved', 'rejected', 'edited_and_approved')",
+            name="status_valid",
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid4,
+    )
+    agent_run_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("agent_runs.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    action: Mapped[str] = mapped_column(String(128), nullable=False)
+    summary: Mapped[str] = mapped_column(Text, nullable=False)
+    payload: Mapped[dict[str, Any]] = mapped_column(
+        JSONB,
+        nullable=False,
+        default=dict,
+        server_default=text("'{}'::jsonb"),
+    )
+    edited_payload: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    status: Mapped[str] = mapped_column(
+        String(32),
+        nullable=False,
+        default="pending",
+        server_default=text("'pending'"),
+    )
+    reviewer: Mapped[str | None] = mapped_column(String(256), nullable=True)
+    decision_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    )
+    resolved_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+
+    agent_run: Mapped[AgentRunRecord] = relationship(back_populates="approval_requests")

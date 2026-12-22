@@ -12,7 +12,11 @@ from src.infrastructure.persistence.hybrid_vector_store import (
 )
 from src.infrastructure.persistence.models import (
     EMBEDDING_DIMENSION,
+    VALID_AGENT_RUN_STATUSES,
+    VALID_APPROVAL_STATUSES,
     VALID_DOCUMENT_STATUSES,
+    AgentRunRecord,
+    ApprovalRequestRecord,
     ChunkRecord,
     DocumentRecord,
 )
@@ -22,6 +26,8 @@ from src.infrastructure.persistence.session import (
 )
 
 __all__ = [
+    "AgentRunRecord",
+    "ApprovalRequestRecord",
     "Base",
     "ChunkRecord",
     "DEFAULT_EMBEDDING_DIMENSION",
@@ -29,6 +35,8 @@ __all__ = [
     "DocumentRecord",
     "EMBEDDING_DIMENSION",
     "HybridVectorStore",
+    "VALID_AGENT_RUN_STATUSES",
+    "VALID_APPROVAL_STATUSES",
     "VALID_DOCUMENT_STATUSES",
     "create_db_engine",
     "create_session_factory",
