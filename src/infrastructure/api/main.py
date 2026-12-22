@@ -17,6 +17,7 @@ from src.application.agents import (
     StandardsMapperAgent,
 )
 from src.application.approval_gate import ApprovalGateUseCase
+from src.application.export_package import ExportPackageUseCase
 from src.application.ingestion import IngestionPipeline
 from src.application.orchestrator import (
     D3WorkflowOrchestrator,
@@ -25,8 +26,13 @@ from src.application.orchestrator import (
 )
 from src.application.rag_qa import GroundedQAService
 from src.application.tool_registry import ToolRegistry
+from src.domain.models import ExportFormat
 from src.infrastructure.api.routes.workflows import build_workflows_router
 from src.infrastructure.cli.ingest import build_default_ingestion_pipeline
+from src.infrastructure.exporters import (
+    DocxCurriculumExporter,
+    PdfCurriculumExporter,
+)
 from src.infrastructure.llm import create_embedding_provider, create_llm_provider
 from src.infrastructure.persistence import HybridVectorStore, create_session_factory
 
@@ -35,6 +41,7 @@ IngestionPipelineFactory = Callable[[], IngestionPipeline]
 GroundedQAServiceFactory = Callable[[], GroundedQAService]
 WorkflowOrchestratorFactory = Callable[[], D3WorkflowOrchestrator]
 ApprovalGateFactory = Callable[[], ApprovalGateUseCase]
+ExportUseCaseFactory = Callable[[], ExportPackageUseCase]
 
 
 def build_default_qa_service() -> GroundedQAService:
@@ -174,6 +181,18 @@ def check_database_ready() -> tuple[bool, str]:
     return True, "ok"
 
 
+def build_default_export_use_case(store: WorkflowStore) -> ExportPackageUseCase:
+    """Wire the default T6 DOCX/PDF export use case."""
+    return ExportPackageUseCase(
+        store=store,
+        exporters={
+            ExportFormat.DOCX: DocxCurriculumExporter(),
+            ExportFormat.PDF: PdfCurriculumExporter(),
+        },
+        tool_registry=ToolRegistry(approval_lookup=store.get_approval),
+    )
+
+
 def create_app(
     *,
     db_readiness_check: ReadinessCheck = check_database_ready,
@@ -182,6 +201,7 @@ def create_app(
     workflow_store: WorkflowStore | None = None,
     orchestrator_factory: WorkflowOrchestratorFactory | None = None,
     approval_gate_factory: ApprovalGateFactory | None = None,
+    export_use_case_factory: ExportUseCaseFactory | None = None,
 ) -> FastAPI:
     """Construct and configure the FastAPI application."""
     application = FastAPI(
@@ -197,11 +217,15 @@ def create_app(
     resolved_gate_factory: ApprovalGateFactory = approval_gate_factory or (
         lambda: ApprovalGateUseCase(resolved_store)
     )
+    resolved_export_factory: ExportUseCaseFactory = export_use_case_factory or (
+        lambda: build_default_export_use_case(resolved_store)
+    )
     application.include_router(
         build_workflows_router(
             store=resolved_store,
             orchestrator_factory=resolved_orchestrator_factory,
             approval_gate_factory=resolved_gate_factory,
+            export_use_case_factory=resolved_export_factory,
         )
     )
 

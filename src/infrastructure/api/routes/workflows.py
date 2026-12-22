@@ -7,16 +7,23 @@ from typing import Any
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from src.application.approval_gate import ApprovalDecisionAction, ApprovalGateUseCase
+from src.application.export_package import ExportPackageUseCase
 from src.application.orchestrator import (
     D3WorkflowOrchestrator,
     WorkflowStore,
     serialize_value,
 )
-from src.domain.errors import ConflictError, EntityNotFoundError, ValidationError
-from src.domain.models import CurriculumRequest, DifficultyLevel
+from src.domain.errors import (
+    ApprovalRequiredError,
+    ConflictError,
+    EntityNotFoundError,
+    ValidationError,
+)
+from src.domain.models import CurriculumRequest, DifficultyLevel, ExportFormat
 
 
 class D3WorkflowRequest(BaseModel):
@@ -69,11 +76,26 @@ class ApprovalDecisionResponse(BaseModel):
     resolved_at: str | None = None
 
 
+class ExportPackageRequest(BaseModel):
+    """Input payload for ``POST /api/v1/approvals/{approval_id}/export``."""
+
+    format: ExportFormat = ExportFormat.DOCX
+
+
+_MEDIA_TYPES: dict[ExportFormat, str] = {
+    ExportFormat.DOCX: (
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    ),
+    ExportFormat.PDF: "application/pdf",
+}
+
+
 def build_workflows_router(
     *,
     store: WorkflowStore,
     orchestrator_factory: Callable[[], D3WorkflowOrchestrator],
     approval_gate_factory: Callable[[], ApprovalGateUseCase],
+    export_use_case_factory: Callable[[], ExportPackageUseCase] | None = None,
 ) -> APIRouter:
     """Create a FastAPI router bound to the provided workflow dependencies."""
     router = APIRouter(prefix="/api/v1", tags=["workflows"])
@@ -192,6 +214,40 @@ def build_workflows_router(
                 if approval.resolved_at is not None
                 else None
             ),
+        )
+
+    @router.post("/approvals/{approval_id}/export")
+    async def export_approved_package(
+        approval_id: UUID,
+        payload: ExportPackageRequest,
+    ) -> FileResponse:
+        """Export an approved curriculum package as DOCX or PDF."""
+        if export_use_case_factory is None:
+            raise HTTPException(
+                status_code=501,
+                detail="Export use case is not configured.",
+            )
+        use_case = export_use_case_factory()
+        try:
+            result = await use_case.export(
+                approval_id,
+                output_format=payload.format,
+            )
+        except EntityNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=exc.message) from exc
+        except ApprovalRequiredError as exc:
+            raise HTTPException(status_code=403, detail=exc.message) from exc
+        except ValidationError as exc:
+            raise HTTPException(status_code=422, detail=exc.message) from exc
+
+        media_type = _MEDIA_TYPES.get(
+            result.output_format,
+            "application/octet-stream",
+        )
+        return FileResponse(
+            path=str(result.file_path),
+            media_type=media_type,
+            filename=result.file_path.name,
         )
 
     return router
