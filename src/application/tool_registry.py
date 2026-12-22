@@ -51,14 +51,12 @@ DEFAULT_TOOL_DEFINITIONS: tuple[ToolDefinition, ...] = (
 
 DEFAULT_AGENT_TOOL_ALLOWLIST: dict[AgentRole, frozenset[ToolName]] = {
     AgentRole.ORCHESTRATOR: frozenset(),
-    AgentRole.STANDARDS_MAPPER: frozenset(
-        {ToolName.SEARCH_CORPUS, ToolName.CHECK_BLOOM_RUBRIC}
-    ),
+    AgentRole.STANDARDS_MAPPER: frozenset({ToolName.SEARCH_CORPUS}),
     AgentRole.CURRICULUM_DESIGNER: frozenset(
         {ToolName.SEARCH_CORPUS, ToolName.CHECK_BLOOM_RUBRIC}
     ),
     AgentRole.ITEM_GENERATOR: frozenset(
-        {ToolName.SEARCH_CORPUS, ToolName.CHECK_BLOOM_RUBRIC}
+        {ToolName.SEARCH_CORPUS, ToolName.VALIDATE_ASSESSMENT_ITEMS}
     ),
     AgentRole.VALIDATOR: frozenset(
         {ToolName.CHECK_BLOOM_RUBRIC, ToolName.VALIDATE_ASSESSMENT_ITEMS}
