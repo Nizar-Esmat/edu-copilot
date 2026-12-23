@@ -30,6 +30,7 @@ from src.application.ingestion import IngestionPipeline
 from src.application.orchestrator import (
     D3WorkflowOrchestrator,
     InMemoryWorkflowStore,
+    OrchestratorConfig,
     WorkflowStore,
 )
 from src.application.rag_qa import GroundedQAService
@@ -74,6 +75,19 @@ def build_default_qa_service() -> GroundedQAService:
         embedder=create_embedding_provider(),
         llm=create_llm_provider(),
     )
+
+
+def _resolve_step_timeout_seconds() -> float:
+    """Resolve per-agent orchestrator timeout from env, defaulting to 30s."""
+    raw = (
+        os.getenv("ORCHESTRATOR_STEP_TIMEOUT_SECONDS")
+        or os.getenv("LLM_TIMEOUT_SECONDS")
+        or "30"
+    ).strip()
+    try:
+        return max(1.0, float(raw))
+    except ValueError:
+        return 30.0
 
 
 def build_default_workflow_orchestrator(
@@ -131,6 +145,7 @@ def build_default_workflow_orchestrator(
         ),
         store=store,
         qa_fallback=qa_fallback,
+        config=OrchestratorConfig(step_timeout_seconds=_resolve_step_timeout_seconds()),
     )
 
 

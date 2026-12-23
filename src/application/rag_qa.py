@@ -21,8 +21,8 @@ REFUSAL_ANSWER = "Not enough information in the corpus."
 DEFAULT_MIN_EVIDENCE_SCORE = 0.015
 
 _CHUNK_CITATION_RE = re.compile(
-    r"\[chunk:([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}"
-    r"-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})\]"
+    r"[\[【]chunk:([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}"
+    r"-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})[\]】]"
 )
 
 GROUNDED_QA_SYSTEM_PROMPT = (

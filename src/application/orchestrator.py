@@ -473,5 +473,5 @@ class D3WorkflowOrchestrator:
             agent_role=agent_role,
             action=action,
             status="failed",
-            error_message=str(error),
+            error_message=str(error) or type(error).__name__,
         )
