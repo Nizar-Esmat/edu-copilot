@@ -112,7 +112,13 @@ def parse_json_object(raw_text: str) -> dict[str, Any]:
     try:
         parsed = json.loads(candidate)
     except json.JSONDecodeError as exc:
-        raise ValidationError(f"Agent returned invalid JSON: {exc.msg}") from exc
+        start = candidate.find("{")
+        if exc.msg != "Extra data" or start == -1:
+            raise ValidationError(f"Agent returned invalid JSON: {exc.msg}") from exc
+        try:
+            parsed, _ = json.JSONDecoder().raw_decode(candidate, start)
+        except json.JSONDecodeError as inner_exc:
+            raise ValidationError(f"Agent returned invalid JSON: {inner_exc.msg}") from inner_exc
 
     if not isinstance(parsed, dict):
         raise ValidationError("Agent JSON output must be a top-level object.")
