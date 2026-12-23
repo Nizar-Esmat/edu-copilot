@@ -1,122 +1,94 @@
 import { useState } from 'react'
-import heroImg from './assets/hero.png'
-import reactLogo from './assets/react.svg'
-import viteLogo from './assets/vite.svg'
 import './App.css'
+import { D3WorkflowPanel } from './components/D3WorkflowPanel'
+import { IngestPanel } from './components/IngestPanel'
+import { LoginForm } from './components/LoginForm'
+import { RagQaPanel } from './components/RagQaPanel'
+import { AuthProvider, useAuth } from './context/AuthContext'
 
-function App() {
-  const [count, setCount] = useState(0)
+type WorkspaceTab = 'rag' | 'd3' | 'ingest'
+
+function OperatorShell() {
+  const { user, isAuthenticated, isHydrating, logout } = useAuth()
+  const [activeTab, setActiveTab] = useState<WorkspaceTab>('rag')
+
+  if (isHydrating) {
+    return (
+      <div className="login-shell">
+        <div className="login-card">
+          <div className="brand-mark">edu-copilot</div>
+          <p className="muted">Restoring session...</p>
+        </div>
+      </div>
+    )
+  }
+
+  if (!isAuthenticated || !user) {
+    return <LoginForm />
+  }
 
   return (
-    <>
-      <section id="center">
-        <div className="hero">
-          <img src={heroImg} className="base" width="170" height="179" alt="" />
-          <img src={reactLogo} className="framework" alt="React logo" />
-          <img src={viteLogo} className="vite" alt="Vite logo" />
+    <div className="app-shell">
+      <header className="topbar">
+        <div className="topbar-left">
+          <span className="brand-mark">edu-copilot</span>
+          <span className="topbar-subtitle">Curriculum &amp; Assessment Operator UI</span>
         </div>
-        <div>
-          <h1>Get started</h1>
-          <p>
-            Edit <code>src/App.tsx</code> and save to test <code>HMR</code>
-          </p>
+        <div className="topbar-right">
+          <div className="user-info">
+            <span className="user-name">{user.full_name}</span>
+            <span className="user-email muted">{user.email}</span>
+          </div>
+          <span
+            className={`role-badge ${
+              user.role === 'lead_instructor' ? 'role-instructor' : 'role-viewer'
+            }`}
+          >
+            {user.role}
+          </span>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={logout}>
+            Logout
+          </button>
         </div>
+      </header>
+
+      <nav className="tabbar" aria-label="Workspace navigation">
         <button
           type="button"
-          className="counter"
-          onClick={() => setCount((count) => count + 1)}
+          className={`tab-btn ${activeTab === 'rag' ? 'active' : ''}`}
+          onClick={() => setActiveTab('rag')}
         >
-          Count is {count}
+          RAG Q&amp;A
         </button>
-      </section>
+        <button
+          type="button"
+          className={`tab-btn ${activeTab === 'd3' ? 'active' : ''}`}
+          onClick={() => setActiveTab('d3')}
+        >
+          D3 Curriculum &amp; Assessment
+        </button>
+        <button
+          type="button"
+          className={`tab-btn ${activeTab === 'ingest' ? 'active' : ''}`}
+          onClick={() => setActiveTab('ingest')}
+        >
+          Corpus Ingestion
+        </button>
+      </nav>
 
-      <div className="ticks"></div>
-
-      <section id="next-steps">
-        <div id="docs">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#documentation-icon"></use>
-          </svg>
-          <h2>Documentation</h2>
-          <p>Your questions, answered</p>
-          <ul>
-            <li>
-              <a href="https://vite.dev/" target="_blank">
-                <img className="logo" src={viteLogo} alt="" />
-                Explore Vite
-              </a>
-            </li>
-            <li>
-              <a href="https://react.dev/" target="_blank">
-                <img className="button-icon" src={reactLogo} alt="" />
-                Learn more
-              </a>
-            </li>
-          </ul>
-        </div>
-        <div id="social">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#social-icon"></use>
-          </svg>
-          <h2>Connect with us</h2>
-          <p>Join the Vite community</p>
-          <ul>
-            <li>
-              <a href="https://github.com/vitejs/vite" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#github-icon"></use>
-                </svg>
-                GitHub
-              </a>
-            </li>
-            <li>
-              <a href="https://chat.vite.dev/" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#discord-icon"></use>
-                </svg>
-                Discord
-              </a>
-            </li>
-            <li>
-              <a href="https://x.com/vite_js" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#x-icon"></use>
-                </svg>
-                X.com
-              </a>
-            </li>
-            <li>
-              <a href="https://bsky.app/profile/vite.dev" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#bluesky-icon"></use>
-                </svg>
-                Bluesky
-              </a>
-            </li>
-          </ul>
-        </div>
-      </section>
-
-      <div className="ticks"></div>
-      <section id="spacer"></section>
-    </>
+      <main className="workspace">
+        {activeTab === 'rag' && <RagQaPanel />}
+        {activeTab === 'd3' && <D3WorkflowPanel />}
+        {activeTab === 'ingest' && <IngestPanel />}
+      </main>
+    </div>
   )
 }
 
-export default App
+export default function App() {
+  return (
+    <AuthProvider>
+      <OperatorShell />
+    </AuthProvider>
+  )
+}
