@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import type { FormEvent } from 'react'
 import { ApiError, apiClient } from '../api/client'
-import { useAuth } from '../context/AuthContext'
+import { useAuth } from '../context/useAuth'
 import type {
   ApprovalDecisionAction,
   ApprovalDecisionResponse,
@@ -128,6 +128,23 @@ export function D3WorkflowPanel() {
         validation_report: detail.validation_report ?? workflow.validation_report,
         step_traces: detail.step_traces ?? workflow.step_traces,
       })
+      if (approvalObj && typeof approvalObj.status === 'string' && approvalObj.status !== 'pending') {
+        const approvalStatus = approvalObj.status
+        setDecisionResult({
+          approval_id: approvalId ?? workflow.approval_id ?? '',
+          run_id: workflow.run_id,
+          status: approvalStatus,
+          run_status: typeof detail.status === 'string' ? detail.status : workflow.status,
+          export_unlocked:
+            approvalStatus === 'approved' || approvalStatus === 'edited_and_approved',
+          reviewer: typeof approvalObj.reviewer === 'string' ? approvalObj.reviewer : null,
+          decision_note:
+            typeof approvalObj.decision_note === 'string' ? approvalObj.decision_note : null,
+          diff_summary: null,
+          resolved_at:
+            typeof approvalObj.resolved_at === 'string' ? approvalObj.resolved_at : null,
+        })
+      }
     } catch (err: unknown) {
       if (err instanceof ApiError) {
         setError({ status: err.status, detail: err.detail, correlationId: err.correlationId })
@@ -148,6 +165,15 @@ export function D3WorkflowPanel() {
     if (!workflow?.approval_id) {
       return
     }
+    if (decision === 'reject' && !comment.trim()) {
+      setError({
+        status: null,
+        detail: 'A rejection reason (comment) is required when rejecting an approval request.',
+        correlationId: null,
+      })
+      return
+    }
+
     setDeciding(true)
     setError(null)
     setExportNotice(null)
@@ -232,6 +258,8 @@ export function D3WorkflowPanel() {
   }
 
   const exportUnlocked = decisionResult?.export_unlocked === true
+  const gateResolved = decisionResult !== null
+  const gateRejected = decisionResult?.status === 'rejected'
 
   return (
     <section className="panel">
@@ -364,7 +392,13 @@ export function D3WorkflowPanel() {
             <div className="kpi-card">
               <span className="kpi-label">Approval Gate</span>
               <span className="kpi-value status-text">
-                {workflow.approval_id ? (exportUnlocked ? 'Unlocked' : 'Pending') : 'None'}
+                {workflow.approval_id
+                  ? exportUnlocked
+                    ? 'Unlocked'
+                    : gateRejected
+                      ? 'Rejected'
+                      : 'Pending'
+                  : 'None'}
               </span>
             </div>
             <div className="kpi-card">
@@ -422,7 +456,15 @@ export function D3WorkflowPanel() {
             <div className="gate-card">
               <div className="gate-header">
                 <h3>Lead Instructor Approval Gate</h3>
-                <span className={`status-pill ${exportUnlocked ? 'status-indexed' : 'status-needs_review'}`}>
+                <span
+                  className={`status-pill ${
+                    exportUnlocked
+                      ? 'status-indexed'
+                      : gateRejected
+                        ? 'status-failed'
+                        : 'status-needs_review'
+                  }`}
+                >
                   {decisionResult ? decisionResult.status : 'pending'}
                 </span>
               </div>
@@ -438,7 +480,7 @@ export function D3WorkflowPanel() {
                     <select
                       value={decision}
                       onChange={(e) => setDecision(e.target.value as ApprovalDecisionAction)}
-                      disabled={!isLeadInstructor || deciding || exportUnlocked}
+                      disabled={!isLeadInstructor || deciding || gateResolved}
                     >
                       <option value="approve">Approve</option>
                       <option value="reject">Reject</option>
@@ -451,17 +493,24 @@ export function D3WorkflowPanel() {
                       type="text"
                       value={reviewer}
                       onChange={(e) => setReviewer(e.target.value)}
-                      disabled={!isLeadInstructor || deciding || exportUnlocked}
+                      disabled={!isLeadInstructor || deciding || gateResolved}
                     />
                   </label>
                   <label className="field">
-                    <span>Comment (optional)</span>
+                    <span>
+                      {decision === 'reject' ? 'Comment * (required for rejection)' : 'Comment (optional)'}
+                    </span>
                     <input
                       type="text"
                       value={comment}
                       onChange={(e) => setComment(e.target.value)}
-                      placeholder="Reviewed against syllabus rubric"
-                      disabled={!isLeadInstructor || deciding || exportUnlocked}
+                      placeholder={
+                        decision === 'reject'
+                          ? 'Explain why this draft is rejected'
+                          : 'Reviewed against syllabus rubric'
+                      }
+                      required={decision === 'reject'}
+                      disabled={!isLeadInstructor || deciding || gateResolved}
                     />
                   </label>
                 </div>
@@ -474,7 +523,7 @@ export function D3WorkflowPanel() {
                       className="mono"
                       value={editedPayloadText}
                       onChange={(e) => setEditedPayloadText(e.target.value)}
-                      disabled={!isLeadInstructor || deciding || exportUnlocked}
+                      disabled={!isLeadInstructor || deciding || gateResolved}
                     />
                   </label>
                 )}
@@ -483,9 +532,13 @@ export function D3WorkflowPanel() {
                   <button
                     type="submit"
                     className="btn btn-primary"
-                    disabled={!isLeadInstructor || deciding || exportUnlocked}
+                    disabled={!isLeadInstructor || deciding || gateResolved}
                   >
-                    {deciding ? 'Submitting decision...' : 'Submit Approval Decision'}
+                    {deciding
+                      ? 'Submitting decision...'
+                      : gateResolved
+                        ? 'Decision Recorded'
+                        : 'Submit Approval Decision'}
                   </button>
                 </div>
               </form>

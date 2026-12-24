@@ -4,7 +4,8 @@ import { D3WorkflowPanel } from './components/D3WorkflowPanel'
 import { IngestPanel } from './components/IngestPanel'
 import { LoginForm } from './components/LoginForm'
 import { RagQaPanel } from './components/RagQaPanel'
-import { AuthProvider, useAuth } from './context/AuthContext'
+import { AuthProvider } from './context/AuthContext'
+import { useAuth } from './context/useAuth'
 
 type WorkspaceTab = 'rag' | 'd3' | 'ingest'
 

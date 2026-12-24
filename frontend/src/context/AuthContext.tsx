@@ -1,20 +1,11 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
 import { ApiError, apiClient } from '../api/client'
 import type { UserResponse } from '../types/api'
+import { AuthContext } from './auth-context'
+import type { AuthContextValue } from './auth-context'
 
 const TOKEN_STORAGE_KEY = 'edu_copilot_access_token'
-
-interface AuthContextValue {
-  token: string | null
-  user: UserResponse | null
-  isAuthenticated: boolean
-  isHydrating: boolean
-  login: (email: string, password: string) => Promise<UserResponse>
-  logout: () => void
-}
-
-const AuthContext = createContext<AuthContextValue | null>(null)
 
 function readStoredToken(): string | null {
   try {
@@ -52,29 +43,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const initialToken = readStoredToken()
     if (!initialToken) {
       apiClient.setToken(null)
-      setIsHydrating(false)
       return
     }
 
     let cancelled = false
     apiClient.setToken(initialToken)
-    setIsHydrating(true)
 
     apiClient
       .me()
       .then((profile) => {
         if (!cancelled) {
-          setToken(initialToken)
           setUser(profile)
         }
       })
       .catch((error: unknown) => {
-        if (!cancelled) {
-          if (error instanceof ApiError && error.status === 401) {
-            clearAuth()
-          } else {
-            clearAuth()
-          }
+        if (!cancelled && error instanceof ApiError && error.status === 401) {
+          clearAuth()
         }
       })
       .finally(() => {
@@ -114,12 +98,4 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   )
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
-}
-
-export function useAuth(): AuthContextValue {
-  const ctx = useContext(AuthContext)
-  if (!ctx) {
-    throw new Error('useAuth must be used within an AuthProvider.')
-  }
-  return ctx
 }

@@ -116,6 +116,7 @@ def build_streaming_router(
                             "section_title": cite.section_title,
                             "page_number": cite.page_number,
                             "quote_snippet": cite.quote_snippet,
+                            "ocr_confidence": cite.ocr_confidence,
                         },
                     )
 
