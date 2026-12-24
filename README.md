@@ -49,9 +49,25 @@ curl http://localhost:8000/ready
 docker compose exec api alembic upgrade head
 
 # 5. Open the single-page Web UI or interactive OpenAPI docs
-# Web UI:  http://localhost:8000/
-# Swagger: http://localhost:8000/docs
+# Operator UI (React + Nginx): http://localhost:3000/
+# Legacy Web UI (FastAPI):     http://localhost:8000/
+# Swagger:                     http://localhost:8000/docs
 ```
+
+### Operator UI (`http://localhost:3000`)
+
+The Docker Compose stack builds and serves a React + TypeScript operator UI (`frontend/`) behind an Nginx reverse proxy on port `3000` (with SSE buffering disabled and `300s` proxy read timeouts for multi-agent runs):
+
+```bash
+docker compose up --build -d
+# Open http://localhost:3000
+```
+
+Available workflows in the Operator UI:
+- **JWT Login & RBAC (`lead_instructor` vs `viewer`):** Session-scoped Bearer token stored in `sessionStorage` and hydrated via `GET /api/v1/auth/me`. Role badges reflect server-enforced access restrictions.
+- **Corpus Ingestion:** Trigger `POST /api/v1/ingest` (`path`, `force`) with summary counters (`indexed`, `skipped`, `needs_review`, `failed`) and per-document OCR confidence scores.
+- **Grounded RAG Q&A:** Toggle between **Standard** (`POST /api/v1/ask`) and **Live Stream** (`POST /api/v1/ask/stream` with `AbortController` cancellation), featuring expandable chunk citations and explicit out-of-scope refusal callouts.
+- **D3 Curriculum & Assessment + T6 Exports:** Run `POST /api/v1/workflows/d3`, inspect structured artifacts (`gap_report`, `module_outline`, `assessment_draft`, `validation_report`, `step_traces`), submit Lead Instructor decisions (`approve`, `reject`, `edit_and_approve`), and download **DOCX** / **PDF** packages once `export_unlocked === true`.
 
 ### Demo Accounts (RBAC — FR-8)
 
