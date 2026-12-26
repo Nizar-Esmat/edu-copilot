@@ -11,8 +11,8 @@ from src.application.agents.common import (
     build_bloom_rubric_guidance,
     build_citations_from_ids,
     evaluate_bloom_text,
+    generate_json_object,
     parse_bloom_level,
-    parse_json_object,
     search_corpus_chunks,
 )
 from src.application.rag_qa import HybridSearchPort, format_retrieved_context
@@ -139,13 +139,13 @@ class CurriculumDesignerAgent:
             "Produce the ModuleOutline JSON."
         )
 
-        raw = await self._llm.generate(
+        payload = await generate_json_object(
+            self._llm,
             prompt,
             system_prompt=CURRICULUM_DESIGNER_SYSTEM_PROMPT,
             temperature=0.0,
             metadata={"agent_role": self.role.value, "run_id": str(run_id)},
         )
-        payload = parse_json_object(raw)
         outline = self._build_outline(request, payload, chunk_map)
         latency_ms = (time.perf_counter() - started) * 1000.0
 

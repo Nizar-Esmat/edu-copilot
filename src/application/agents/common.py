@@ -19,9 +19,12 @@ from src.domain.models import (
     RetrievedChunk,
     ToolName,
 )
-from src.domain.ports import EmbeddingProvider
+from src.domain.ports import EmbeddingProvider, LLMProvider
 
-_JSON_FENCE_RE = re.compile(r"```(?:json)?\s*(.*?)\s*```", re.DOTALL | re.IGNORECASE)
+_THINK_BLOCK_RE = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
+_OPENING_FENCE_RE = re.compile(r"^\s*```(?:json)?\s*\r?\n?", re.IGNORECASE)
+_CLOSING_FENCE_RE = re.compile(r"\r?\n?\s*```\s*$")
+_TRAILING_COMMA_RE = re.compile(r",(\s*[}\]])")
 
 BLOOM_ACTION_VERBS: dict[BloomLevel, tuple[str, ...]] = {
     BloomLevel.REMEMBER: (
@@ -102,27 +105,124 @@ DEFAULT_BLOOM_FOR_DIFFICULTY: dict[DifficultyLevel, tuple[BloomLevel, ...]] = {
 }
 
 
-def parse_json_object(raw_text: str) -> dict[str, Any]:
-    """Extract and parse a JSON object from an LLM response."""
-    candidate = raw_text.strip()
-    fence_match = _JSON_FENCE_RE.search(candidate)
-    if fence_match is not None:
-        candidate = fence_match.group(1).strip()
+def _strip_outer_fence(text: str) -> str:
+    """Strip an outer markdown code fence without touching nested fences inside strings."""
+    stripped = text.strip()
+    if not stripped.startswith("```"):
+        return stripped
+    without_open = _OPENING_FENCE_RE.sub("", stripped, count=1)
+    return _CLOSING_FENCE_RE.sub("", without_open, count=1).strip()
+
+
+def _try_decode_json_object(text: str) -> tuple[dict[str, Any] | None, str | None, bool]:
+    """Attempt to decode a top-level JSON object from ``text``.
+
+    Returns ``(parsed_dict, error_message, parsed_non_dict)``.
+    """
+    decoder = json.JSONDecoder(strict=False)
+    last_error: str | None = None
 
     try:
-        parsed = json.loads(candidate)
+        parsed = json.loads(text, strict=False)
     except json.JSONDecodeError as exc:
-        start = candidate.find("{")
-        if exc.msg != "Extra data" or start == -1:
-            raise ValidationError(f"Agent returned invalid JSON: {exc.msg}") from exc
-        try:
-            parsed, _ = json.JSONDecoder().raw_decode(candidate, start)
-        except json.JSONDecodeError as inner_exc:
-            raise ValidationError(f"Agent returned invalid JSON: {inner_exc.msg}") from inner_exc
+        last_error = exc.msg
+    else:
+        if isinstance(parsed, dict):
+            return parsed, None, False
+        return None, None, True
 
-    if not isinstance(parsed, dict):
+    idx = text.find("{")
+    while idx != -1:
+        try:
+            parsed, _ = decoder.raw_decode(text, idx)
+        except json.JSONDecodeError as inner_exc:
+            last_error = inner_exc.msg
+        else:
+            if isinstance(parsed, dict):
+                return parsed, None, False
+        idx = text.find("{", idx + 1)
+
+    return None, last_error, False
+
+
+def parse_json_object(raw_text: str) -> dict[str, Any]:
+    """Extract and parse a JSON object from an LLM response.
+
+    Tolerates leading/trailing prose, ``<think>`` blocks, outer markdown code
+    fences (even when JSON strings contain nested triple-backtick code blocks),
+    unescaped control characters inside strings, and trailing commas.
+    """
+    cleaned = _THINK_BLOCK_RE.sub("", raw_text).strip()
+    candidates = [cleaned]
+    unfenced = _strip_outer_fence(cleaned)
+    if unfenced != cleaned:
+        candidates.insert(0, unfenced)
+
+    last_error = "Expecting value"
+    saw_non_dict = False
+
+    for candidate in candidates:
+        if not candidate:
+            continue
+        parsed, err, is_non_dict = _try_decode_json_object(candidate)
+        if parsed is not None:
+            return parsed
+        if is_non_dict:
+            saw_non_dict = True
+        if err is not None:
+            last_error = err
+
+        without_trailing_commas = _TRAILING_COMMA_RE.sub(r"\1", candidate)
+        if without_trailing_commas != candidate:
+            parsed, err, is_non_dict = _try_decode_json_object(without_trailing_commas)
+            if parsed is not None:
+                return parsed
+            if is_non_dict:
+                saw_non_dict = True
+            if err is not None:
+                last_error = err
+
+    if saw_non_dict:
         raise ValidationError("Agent JSON output must be a top-level object.")
-    return parsed
+    raise ValidationError(f"Agent returned invalid JSON: {last_error}")
+
+
+async def generate_json_object(
+    llm: LLMProvider,
+    prompt: str,
+    *,
+    system_prompt: str,
+    metadata: dict[str, Any] | None = None,
+    temperature: float = 0.0,
+) -> dict[str, Any]:
+    """Call ``llm.generate`` expecting a JSON object, repairing once if JSON is invalid."""
+    call_meta = dict(metadata or {})
+    call_meta.setdefault("response_format", "json_object")
+
+    raw = await llm.generate(
+        prompt,
+        system_prompt=system_prompt,
+        temperature=temperature,
+        metadata=call_meta,
+    )
+    try:
+        return parse_json_object(raw)
+    except ValidationError as exc:
+        repair_prompt = (
+            f"{prompt}\n\n"
+            f"Your previous response could not be parsed as a valid JSON object ({exc.message}). "
+            "Return ONLY a single valid JSON object matching the requested schema, "
+            "with no prose, no markdown fences, and properly escaped strings."
+        )
+        repair_meta = dict(call_meta)
+        repair_meta["json_repair"] = True
+        repaired_raw = await llm.generate(
+            repair_prompt,
+            system_prompt=system_prompt,
+            temperature=0.0,
+            metadata=repair_meta,
+        )
+        return parse_json_object(repaired_raw)
 
 
 def parse_bloom_level(value: Any, *, default: BloomLevel = BloomLevel.APPLY) -> BloomLevel:

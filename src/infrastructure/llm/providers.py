@@ -64,7 +64,6 @@ class OpenAICompatibleLLMProvider:
         metadata: dict[str, Any] | None = None,
     ) -> str:
         """Generate a completion via the configured OpenAI-compatible API."""
-        del metadata
         if not self.api_key:
             raise ExternalProviderError(
                 "Hosted LLM provider API key is not configured (set LLM_API_KEY or OPENAI_API_KEY)."
@@ -82,6 +81,9 @@ class OpenAICompatibleLLMProvider:
         }
         if max_tokens is not None:
             payload["max_tokens"] = max_tokens
+        wants_json = bool(metadata and metadata.get("response_format") == "json_object")
+        if wants_json:
+            payload["response_format"] = {"type": "json_object"}
 
         headers = {
             "Authorization": f"Bearer {self.api_key}",
@@ -89,17 +91,27 @@ class OpenAICompatibleLLMProvider:
         }
         url = f"{self.base_url}/chat/completions"
 
-        try:
+        async def _post(body: dict[str, Any]) -> httpx.Response:
             if self._client is not None:
-                response = await self._client.post(
+                return await self._client.post(
                     url,
-                    json=payload,
+                    json=body,
                     headers=headers,
                     timeout=self.timeout_seconds,
                 )
-            else:
-                async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
-                    response = await client.post(url, json=payload, headers=headers)
+            async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
+                return await client.post(url, json=body, headers=headers)
+
+        try:
+            response = await _post(payload)
+            if (
+                wants_json
+                and response.status_code == 400
+                and "response_format" in _extract_error_detail(response).lower()
+            ):
+                fallback_payload = dict(payload)
+                fallback_payload.pop("response_format", None)
+                response = await _post(fallback_payload)
         except httpx.HTTPError as exc:
             raise ExternalProviderError(f"Hosted LLM request failed: {exc}") from exc
 
@@ -146,7 +158,6 @@ class OllamaLLMProvider:
         metadata: dict[str, Any] | None = None,
     ) -> str:
         """Generate a completion via the configured Ollama instance."""
-        del metadata
         messages: list[dict[str, str]] = []
         if system_prompt:
             messages.append({"role": "system", "content": system_prompt})
@@ -162,6 +173,8 @@ class OllamaLLMProvider:
             "stream": False,
             "options": options,
         }
+        if metadata and metadata.get("response_format") == "json_object":
+            payload["format"] = "json"
         url = f"{self.base_url}/api/chat"
 
         try:

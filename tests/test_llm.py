@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import math
 
 import httpx
@@ -124,3 +125,61 @@ def test_factory_returns_hash_embedder_for_ci_mode(monkeypatch: pytest.MonkeyPat
     provider = create_embedding_provider()
     assert isinstance(provider, HashEmbeddingProvider)
     assert provider.dimension == 64
+
+
+def test_llm_providers_enable_json_mode_and_fallback_when_unsupported() -> None:
+    seen_payloads: list[dict[str, object]] = []
+
+    def openai_handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        seen_payloads.append(body)
+        if "response_format" in body:
+            return httpx.Response(
+                400,
+                json={"error": "response_format is not supported for this model"},
+            )
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"content": '{"ok": true}'}}]},
+        )
+
+    async def _run_openai() -> str:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(openai_handler)) as client:
+            settings = LLMSettings(
+                llm_provider="openai",
+                llm_fallback_provider=None,
+                llm_base_url="https://api.example.com/v1",
+                llm_api_key="test-key",
+            )
+            provider = create_llm_provider(settings, client=client)
+            return await provider.generate(
+                "Return JSON",
+                metadata={"response_format": "json_object"},
+            )
+
+    assert asyncio.run(_run_openai()) == '{"ok": true}'
+    assert len(seen_payloads) == 2
+    assert seen_payloads[0]["response_format"] == {"type": "json_object"}
+    assert "response_format" not in seen_payloads[1]
+
+    ollama_payloads: list[dict[str, object]] = []
+
+    def ollama_handler(request: httpx.Request) -> httpx.Response:
+        ollama_payloads.append(json.loads(request.content.decode("utf-8")))
+        return httpx.Response(200, json={"message": {"content": '{"ok": true}'}})
+
+    async def _run_ollama() -> str:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(ollama_handler)) as client:
+            settings = LLMSettings(
+                llm_provider="ollama",
+                llm_fallback_provider=None,
+                ollama_base_url="http://localhost:11434",
+            )
+            provider = create_llm_provider(settings, client=client)
+            return await provider.generate(
+                "Return JSON",
+                metadata={"response_format": "json_object"},
+            )
+
+    assert asyncio.run(_run_ollama()) == '{"ok": true}'
+    assert ollama_payloads[0]["format"] == "json"

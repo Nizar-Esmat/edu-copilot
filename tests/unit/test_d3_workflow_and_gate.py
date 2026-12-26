@@ -16,6 +16,7 @@ from src.application.agents import (
     StandardsMapperAgent,
     validate_assessment_items,
 )
+from src.application.agents.common import parse_json_object
 from src.application.approval_gate import (
     ApprovalDecisionAction,
     ApprovalGateUseCase,
@@ -677,3 +678,76 @@ def test_max_iterations_and_timeout_degrade_gracefully_to_rag_summary() -> None:
     assert "Fallback summary" in snap_timeout.run.response
     assert snap_timeout.step_traces[0].status == "failed"
     assert snap_timeout.step_traces[-1].action == "rag_fallback_summary"
+    assert snap_timeout.run.error_message is not None
+    assert "Timed out after" in snap_timeout.run.error_message
+
+
+def test_parse_json_object_handles_prose_nested_fences_think_blocks_and_trailing_commas() -> None:
+    # Prose before & after JSON + nested triple-backtick code block inside a JSON string.
+    fenced_with_nested = (
+        "Here is your JSON output:\n"
+        "```json\n"
+        "{\n"
+        '  "items": [\n'
+        "    {\n"
+        '      "item_id": "ITEM-1",\n'
+        '      "stem": "Review this code:\\n```python\\ndef f():\\n    return 1\\n```",\n'
+        "    },\n"
+        "  ],\n"
+        "}\n"
+        "```\n"
+        "Let me know if you want changes."
+    )
+    parsed = parse_json_object(fenced_with_nested)
+    assert isinstance(parsed["items"], list)
+    assert parsed["items"][0]["item_id"] == "ITEM-1"
+    assert "```python" in parsed["items"][0]["stem"]
+
+    # Reasoning <think> block containing braces before actual JSON object.
+    with_think = '<think>Consider {draft} structure first.</think>\n{"summary": "ok", "gaps": []}'
+    assert parse_json_object(with_think) == {"summary": "ok", "gaps": []}
+
+    # Unescaped literal newline inside a JSON string.
+    unescaped_newline = '{"summary": "line 1\nline 2", "gaps": []}'
+    assert parse_json_object(unescaped_newline)["summary"] == "line 1\nline 2"
+
+    # Top-level non-object still raises ValidationError.
+    with pytest.raises(ValidationError, match="top-level object"):
+        parse_json_object("[1, 2, 3]")
+
+
+def test_item_generator_recovers_from_invalid_json_with_repair_pass() -> None:
+    chunk = _make_chunk()
+    llm = _SequencedLLM(
+        [
+            "Sure! Here are the items: not valid json at all",
+            _valid_items_json(chunk.chunk_id),
+        ]
+    )
+    generator = ItemGeneratorAgent(
+        llm_provider=llm,
+        embedding_provider=_StubEmbedder(),
+        vector_store=_StubVectorStore([chunk]),
+    )
+    outline = ModuleOutline(
+        course_code="SE-301",
+        target_role="Backend Engineer",
+        title="SE-301 Outline",
+        level=DifficultyLevel.INTERMEDIATE,
+        total_duration_hours=4.0,
+        modules=[],
+    )
+    request = CurriculumRequest(
+        target_role="Backend Engineer",
+        course_code="SE-301",
+        level=DifficultyLevel.INTERMEDIATE,
+        num_items=1,
+    )
+
+    draft, report, trace = asyncio.run(generator.run(request, outline, run_id=uuid4()))
+    assert report.passed is True
+    assert len(draft.items) == 1
+    assert trace.status == "completed"
+    assert len(llm.calls) == 2
+    assert llm.calls[0]["metadata"]["response_format"] == "json_object"
+    assert llm.calls[1]["metadata"]["json_repair"] is True

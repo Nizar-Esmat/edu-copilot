@@ -78,16 +78,25 @@ def build_default_qa_service() -> GroundedQAService:
 
 
 def _resolve_step_timeout_seconds() -> float:
-    """Resolve per-agent orchestrator timeout from env, defaulting to 30s."""
-    raw = (
-        os.getenv("ORCHESTRATOR_STEP_TIMEOUT_SECONDS")
-        or os.getenv("LLM_TIMEOUT_SECONDS")
-        or "30"
-    ).strip()
+    """Resolve per-agent orchestrator timeout from env.
+
+    If ``ORCHESTRATOR_STEP_TIMEOUT_SECONDS`` is explicitly configured, use it.
+    Otherwise scale from ``LLM_TIMEOUT_SECONDS`` (min 90s) so multi-call agents
+    like Item Generator (generation + validation repair) do not time out mid-step.
+    """
+    explicit = os.getenv("ORCHESTRATOR_STEP_TIMEOUT_SECONDS", "").strip()
+    if explicit:
+        try:
+            return max(1.0, float(explicit))
+        except ValueError:
+            pass
+
+    raw_llm = os.getenv("LLM_TIMEOUT_SECONDS", "30").strip()
     try:
-        return max(1.0, float(raw))
+        llm_timeout = max(1.0, float(raw_llm))
     except ValueError:
-        return 30.0
+        llm_timeout = 30.0
+    return max(90.0, llm_timeout * 2.5)
 
 
 def build_default_workflow_orchestrator(

@@ -240,7 +240,7 @@ class D3WorkflowOrchestrator:
             )
             return await self._degrade_or_fail(
                 snapshot,
-                reason=f"Standards Mapper failed: {exc}",
+                reason=f"Standards Mapper failed: {self._format_error(exc)}",
             )
 
         # Step 1: Curriculum Designer
@@ -279,7 +279,7 @@ class D3WorkflowOrchestrator:
             )
             return await self._degrade_or_fail(
                 snapshot,
-                reason=f"Curriculum Designer failed: {exc}",
+                reason=f"Curriculum Designer failed: {self._format_error(exc)}",
             )
 
         # Step 2: Item Generator + Automated Validation Pass
@@ -319,7 +319,7 @@ class D3WorkflowOrchestrator:
             )
             return await self._degrade_or_fail(
                 snapshot,
-                reason=f"Item Generator failed: {exc}",
+                reason=f"Item Generator failed: {self._format_error(exc)}",
             )
 
         # Step 3: Pause at Lead Instructor Approval Gate
@@ -448,7 +448,7 @@ class D3WorkflowOrchestrator:
                 self._store.save_snapshot(snapshot)
                 return snapshot
             except Exception as fallback_exc:
-                reason = f"{reason}; fallback also failed: {fallback_exc}"
+                reason = f"{reason}; fallback also failed: {self._format_error(fallback_exc)}"
 
         run.status = AgentRunStatus.FAILED
         run.error_message = reason
@@ -458,8 +458,16 @@ class D3WorkflowOrchestrator:
         self._store.save_snapshot(snapshot)
         return snapshot
 
-    @staticmethod
+    def _format_error(self, error: Exception) -> str:
+        message = str(error).strip()
+        if message:
+            return message
+        if isinstance(error, TimeoutError):
+            return f"Timed out after {self._config.step_timeout_seconds:g}s"
+        return type(error).__name__
+
     def _failed_trace(
+        self,
         *,
         run_id: UUID,
         step_index: int,
@@ -473,5 +481,5 @@ class D3WorkflowOrchestrator:
             agent_role=agent_role,
             action=action,
             status="failed",
-            error_message=str(error) or type(error).__name__,
+            error_message=self._format_error(error),
         )

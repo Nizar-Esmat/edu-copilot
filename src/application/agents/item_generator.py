@@ -9,11 +9,12 @@ from typing import Any
 from uuid import UUID
 
 from src.application.agents.common import (
+    BLOOM_ACTION_VERBS,
     build_citations_from_ids,
     evaluate_bloom_text,
+    generate_json_object,
     parse_bloom_level,
     parse_difficulty_level,
-    parse_json_object,
     search_corpus_chunks,
 )
 from src.application.rag_qa import HybridSearchPort, format_retrieved_context
@@ -45,7 +46,14 @@ ITEM_GENERATOR_SYSTEM_PROMPT = (
     "   - Exactly 4 distinct options labeled A, B, C, D with plausible, non-trivial distractors\n"
     "   - Exactly one unambiguous correct_answer key (one of A, B, C, D)\n"
     "   - No 'All of the above' or 'None of the above' shortcuts\n"
-    "   - Clear alignment between the stem wording and the declared bloom_level\n"
+    "   - Clear alignment between the stem wording and the declared bloom_level — "
+    "include an explicit Bloom action verb/cue in the stem matching bloom_level:\n"
+    "     * remember: define, list, recall, identify, state, select, which of the following\n"
+    "     * understand: explain, describe, summarize, classify, compare, interpret\n"
+    "     * apply: apply, implement, execute, use, demonstrate, configure, solve, given, scenario\n"
+    "     * analyze: analyze, diagnose, differentiate, troubleshoot, distinguish, examine\n"
+    "     * evaluate: evaluate, justify, assess, critique, prioritize, recommend, trade-off\n"
+    "     * create: design, architect, construct, develop, propose, formulate, build\n"
     "   - At least one valid chunk UUID from <retrieved_context>\n"
     "4. Return ONLY a valid JSON object matching this schema:\n"
     "{\n"
@@ -214,12 +222,13 @@ def validate_assessment_items(
         # (c) Bloom's level alignment check.
         if not evaluate_bloom_text(item.stem, item.bloom_level):
             item_has_error = True
+            sample_verbs = ", ".join(BLOOM_ACTION_VERBS[item.bloom_level][:5])
             issues.append(
                 ValidationIssue(
                     code="BLOOM_MISALIGNMENT",
                     message=(
                         f"Item '{item.item_id}' stem does not align with declared Bloom level "
-                        f"'{item.bloom_level.value}'."
+                        f"'{item.bloom_level.value}' (include a verb such as: {sample_verbs})."
                     ),
                     severity="error",
                     item_id=item.item_id,
@@ -282,7 +291,7 @@ class ItemGeneratorAgent:
         *,
         run_id: UUID,
         step_index: int = 2,
-        top_k: int = 10,
+        top_k: int = 6,
     ) -> tuple[AssessmentDraft, ValidationReport, AgentStepTrace]:
         """Generate items, run automated validation, and re-prompt once on failure."""
         started = time.perf_counter()
@@ -333,13 +342,14 @@ class ItemGeneratorAgent:
         )
 
         # Attempt 1
-        raw_attempt = await self._llm.generate(
+        attempt_payload = await generate_json_object(
+            self._llm,
             base_prompt,
             system_prompt=ITEM_GENERATOR_SYSTEM_PROMPT,
             temperature=0.0,
             metadata={"agent_role": self.role.value, "run_id": str(run_id), "attempt": 1},
         )
-        draft = self._build_draft(request, parse_json_object(raw_attempt), chunk_map)
+        draft = self._build_draft(request, attempt_payload, chunk_map)
 
         self._tool_registry.authorize(
             self.role,
@@ -367,13 +377,14 @@ class ItemGeneratorAgent:
                 + "\n".join(feedback_lines)
                 + "\n\nFix ALL listed errors and return ONLY the corrected JSON object."
             )
-            raw_repair = await self._llm.generate(
+            repair_payload = await generate_json_object(
+                self._llm,
                 repair_prompt,
                 system_prompt=ITEM_GENERATOR_SYSTEM_PROMPT,
                 temperature=0.0,
                 metadata={"agent_role": self.role.value, "run_id": str(run_id), "attempt": 2},
             )
-            draft = self._build_draft(request, parse_json_object(raw_repair), chunk_map)
+            draft = self._build_draft(request, repair_payload, chunk_map)
             self._tool_registry.authorize(
                 self.role,
                 ToolName.VALIDATE_ASSESSMENT_ITEMS,
